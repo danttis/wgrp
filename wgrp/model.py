@@ -76,6 +76,8 @@ def _pred(n_forecasts, mle_objs, TBEs, n_steps_ahead = 0, random_series=10000, t
     print(f"alpha = {optimum['a']}")
     print(f"beta = {optimum['b']}")
     print(f"q = {optimum['q']}")
+    if optimum.get('thetas'):
+        print(f"thetas = {optimum['thetas']}")
     # Verifica se propagations é nulo (RP ou NHPP).
     if optimum['propagations'] is None:
         optimum['propagations'] = np.ones(n)
@@ -84,8 +86,17 @@ def _pred(n_forecasts, mle_objs, TBEs, n_steps_ahead = 0, random_series=10000, t
     m = n_forecasts
     
 
+    # For the out-of-sample events the intervention type is unknown, so the
+    # mixed Kijima propagation is kept at the average of the coefficients
+    # fitted on the observed events: for Kijima I and II this is exactly
+    # their constant coefficient (1 and 0), and for the intervention
+    # type-based formalism it is the average theta across the observed
+    # interventions.
     pmPropagations = np.concatenate(
-        (optimum['propagations'], np.repeat(PROPAGATION['KijimaII'], m))
+        (
+            optimum['propagations'],
+            np.repeat(np.mean(optimum['propagations']), m),
+        )
     )
     parameters = get_parameters(
         nSamples=random_series,
@@ -165,8 +176,10 @@ class wgrp_model:
 
         Parameters:
             data (pd.DataFrame or list):
-                Data to be fitted by the model.One can use a DataFrame with columns named `date` and 
-                `event_type` (assuming values like `Preventive` or `Corrective`, for instance). One can 
+                Data to be fitted by the model.One can use a DataFrame with columns named `date` and
+                `event_type` (assuming values like `Preventive` or `Corrective`, for instance). The
+                `event_type` column drives the intervention type-based (mixed Kijima) formalism, in which
+                one propagation coefficient is estimated per intervention type present in the data. One can
                 also use a list with the TBEs (`numeric` values); in this case, the nature of the interventions is not
                 taken into account.
             time_unit (str):

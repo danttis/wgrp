@@ -24,7 +24,7 @@ class MleWgrp:
         p_parameters (dict):
             Dictionary containing the parameters necessary for modeling and optimization:
                 - `formalism`: String indicating the formalism to be used ('RP', 'NHPP', 'KIJIMA I', 'Kijima II', 'Intervention type-based', 'Generic propagation-based').
-                - `interventionsTypes`: String indicating the type of interventions ('PM', 'CM').
+                - `interventionsTypes`: Type of each intervention — either a single string (all interventions share the same type) or a list with one type per intervention (e.g. ['Corrective', 'Preventive', ...]), as produced by `wgrp_model.fit`. Under the 'Intervention type-based' formalism (the mixed Kijima model of Ferreira et al., 2015), one propagation coefficient (theta) is estimated per intervention type present in the data: theta = 1 leads to Kijima Type I and theta = 0 leads to Kijima Type II for the interventions of that type.
                 - `bBounds`: dict containing 'min' and 'max', lower and upper bounds for the parameter 'b'.
                 - `qBounds`: dict containing 'min' and 'max', lower and upper bounds for the parameter 'q'.
 
@@ -57,6 +57,43 @@ class MleWgrp:
         self.PROPAGATION = Parameters().PROPAGATION
         self.INTERVENTION_TYPE = Parameters().INTERVENTION_TYPE
 
+        # Mixed Kijima model (Ferreira et al., 2015, Eq. 1): each
+        # intervention has its own type, and one mixed-Kijima coefficient
+        # (theta) is estimated per intervention type present in the data.
+        # The per-intervention types are normalized once here so that the
+        # objective function and the result handling agree on the parameter
+        # layout: [b, q, theta_1, ..., theta_k].
+        self.event_types = self._normalize_intervention_types(
+            p_parameters.get('interventionsTypes')
+        )
+        self.unique_types = sorted(set(self.event_types))
+        self._type_index = {t: i for i, t in enumerate(self.unique_types)}
+
+    def _normalize_intervention_types(self, interventions_types):
+        """
+        Normalize the `interventionsTypes` entry into a per-intervention list.
+
+        Accepts a single string (all interventions share the same type), a
+        one-element list, or a list with one type per intervention, and
+        returns a list of length `n` in which the i-th element is the type of
+        the i-th intervention. When no type is informed, interventions are
+        assumed to be of the corrective kind.
+        """
+        default = self.INTERVENTION_TYPE['CM']
+        if interventions_types is None:
+            return [default] * self.n
+        if isinstance(interventions_types, str):
+            return [interventions_types] * self.n
+        types = list(interventions_types)
+        if len(types) == 1:
+            return types * self.n
+        if len(types) != self.n:
+            raise ValueError(
+                'interventionsTypes must have one entry per intervention: '
+                f'expected {self.n} entries, got {len(types)}.'
+            )
+        return types
+
     def objective_function(self, parameters):
         b = parameters[0]
         propagations = np.zeros(self.n, dtype=int)
@@ -76,11 +113,11 @@ class MleWgrp:
             == self.FORMALISM['INTERVENTION_TYPE']
         ):
             q = parameters[1]
-            intervention_type = self.p_parameters['interventionsTypes']
-            if intervention_type == self.INTERVENTION_TYPE['PM']:
-                propagations = np.full(self.n, parameters[2])
-            elif intervention_type == self.INTERVENTION_TYPE['CM']:
-                propagations = np.full(self.n, parameters[3])
+            thetas = parameters[2:]
+            propagations = np.array(
+                [thetas[self._type_index[y]] for y in self.event_types],
+                dtype=float,
+            )
         elif (
             self.p_parameters['formalism']
             == self.FORMALISM['GENERIC_PROPAGATION']
@@ -110,7 +147,8 @@ class MleWgrp:
                 - 'a': The calculated parameter `a`.
                 - 'b': The optimized value of parameter `b`.
                 - 'q': The optimized value of parameter `q`.
-                - 'propagations': Optional, propagation values depending on the formalism.
+                - 'propagations': Optional, propagation values depending on the formalism. Under the 'Intervention type-based' formalism, this is the per-intervention vector of mixed Kijima coefficients (theta of the type of each intervention).
+                - 'thetas': Optional, dictionary mapping each intervention type to its fitted mixed Kijima coefficient (only under the 'Intervention type-based' formalism).
                 - 'virtualAges': The computed virtual ages.
                 - 'optimum': The optimal values found by the optimization process.
                 - 'parameters': The input parameters `p_parameters` used for the optimization.
@@ -140,8 +178,11 @@ class MleWgrp:
                 self.p_parameters['formalism']
                 == self.FORMALISM['INTERVENTION_TYPE']
             ):
-                lower.extend([0, 0])  # Lower limits for type intervention
-                upper.extend([1, 1])  # Upper limits for type intervention
+                # One mixed-Kijima coefficient (theta) per intervention type
+                # present in the data (Ferreira et al., 2015, Eq. 1).
+                n_types = len(self.unique_types)
+                lower.extend([0] * n_types)
+                upper.extend([1] * n_types)
             elif (
                 self.p_parameters['formalism']
                 == self.FORMALISM['GENERIC_PROPAGATION']
@@ -246,6 +287,7 @@ class MleWgrp:
         #     -optimum[0] if len(optimum) > 0 else -np.inf
         # )  # Log-likelihood value (or -inf if not optimized)
         propagations = None
+        thetas = None
 
         if len(optimum) > 1:
             if (
@@ -269,16 +311,13 @@ class MleWgrp:
                     self.p_parameters['formalism']
                     == self.FORMALISM['INTERVENTION_TYPE']
                 ):
-                    if (
-                        self.p_parameters['interventionsTypes']
-                        == self.INTERVENTION_TYPE['PM']
-                    ):
-                        propagations = np.full(self.n, optimum[2])
-                    elif (
-                        self.p_parameters['interventionsTypes']
-                        == self.INTERVENTION_TYPE['CM']
-                    ):
-                        propagations = np.full(self.n, optimum[3])
+                    thetas = {
+                        t: optimum[2 + i]
+                        for i, t in enumerate(self.unique_types)
+                    }
+                    propagations = np.array(
+                        [thetas[y] for y in self.event_types], dtype=float
+                    )
                 elif (
                     self.p_parameters['formalism']
                     == self.FORMALISM['GENERIC_PROPAGATION']
@@ -301,6 +340,7 @@ class MleWgrp:
             'b': b,
             'q': q,
             'propagations': propagations,
+            'thetas': thetas,
             'virtualAges': virtualAges,
             'optimum': optimum,
             'parameters': self.p_parameters,
