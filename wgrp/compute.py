@@ -109,15 +109,56 @@ def accumulate_values(sequence):
     return accumulated_values
 
 
+def _validate_quantiles(quantiles):
+    """
+    Validate a pair of prediction quantiles.
+
+    Args:
+        quantiles (sequence of 2 float): The lower and upper quantiles of the
+            desired prediction interval, in any order (e.g. `(0.025, 0.975)`
+            for a 95% interval or `(0.05, 0.95)` for a 90% one). Each value
+            must lie in `(0, 1)` and the two must be distinct.
+
+    Returns:
+        tuple of float: The validated pair as `(lower, upper)`.
+
+    Raises:
+        ValueError: If `quantiles` is not a pair of distinct probabilities
+            strictly between 0 and 1.
+
+    Examples:
+        >>> _validate_quantiles((0.975, 0.025))
+        (0.025, 0.975)
+        >>> _validate_quantiles([0.05, 0.95])
+        (0.05, 0.95)
+    """
+    try:
+        lower, upper = sorted(float(q) for q in quantiles)
+    except (TypeError, ValueError) as err:
+        raise ValueError(
+            'quantiles must be exactly two probabilities in (0, 1), '
+            'e.g. (0.025, 0.975) for a 95% prediction interval.'
+        ) from err
+
+    if not (0 < lower < upper < 1):
+        raise ValueError(
+            'quantiles must be two distinct probabilities strictly '
+            f'between 0 and 1, got {lower} and {upper}.'
+        )
+    return lower, upper
+
+
 def _cumulative_forecast_times(
     x=None,
     bootstrap_sample=None,
     conditional_means=None,
     parameters=None,
     probability_of_failure=0,
-    top_n_series=3
+    top_n_series=3,
+    quantiles=(0.025, 0.975),
 ):
-    quantiles = [0.975, 0.025]
+    lower_quantile, upper_quantile = _validate_quantiles(quantiles)
+    quantiles = [upper_quantile, lower_quantile]
     percentis = [i/100 for i in range(1, 100)]
     quantiles.extend(percentis)
 
@@ -352,6 +393,7 @@ def _cumulative_forecast_times(
 
 
     res = {
+        'quantiles': {'lower': lower_quantile, 'upper': upper_quantile},
         'eventsInTheFutureTense': events_in_the_future_tense,
         'cumTimes': cum_x.tolist() if cum_x is not None else None,
         'cumQuantile': cum_q.tolist() if cum_q is not None else None,
@@ -427,6 +469,16 @@ def _compute_forecasting_table(
     n = len(forecasting['cumTimes'])
     m = len(forecasting['meanBootstraps']) - n
 
+    # Column names follow the quantiles used in the forecast: e.g.
+    # 'Quantile_2.5'/'Quantile_97.5' for the default 95% interval, or
+    # 'Quantile_5'/'Quantile_95' for a 90% one.
+    quantiles = forecasting.get('quantiles') or {
+        'lower': 0.025,
+        'upper': 0.975,
+    }
+    lower_name = f"Quantile_{quantiles['lower'] * 100:g}"
+    upper_name = f"Quantile_{quantiles['upper'] * 100:g}"
+
     intervention = list(range(1, n + m + 1))
     lower = [
         round(value + initial_time, 2)
@@ -452,20 +504,25 @@ def _compute_forecasting_table(
     ]
     list_best_prediction = [
         round(value + initial_time, 2) for value in forecasting['best_prediction']
-    ] 
+    ]
 
     ret = pd.DataFrame(
         {
             'Intervention': intervention,
-            'Quantile_2.5': lower,
+            lower_name: lower,
             'Mean': mean,
-            'Quantile_97.5': upper ,
+            upper_name: upper ,
             'newQuantile': new,
             'best_prediction' : list_best_prediction
         }
     )
 
-    return {'dataframe': ret, 'n_forecasts_events': forecasting['eventsInTheFutureTense'], 'best_quantile': forecasting['best_quantile'] }
+    return {
+        'dataframe': ret,
+        'n_forecasts_events': forecasting['eventsInTheFutureTense'],
+        'best_quantile': forecasting['best_quantile'],
+        'quantile_names': {'lower': lower_name, 'upper': upper_name},
+    }
 
 
 def _summarize_ics_and_parameters_table(mle_objs, x, nDecs=2):

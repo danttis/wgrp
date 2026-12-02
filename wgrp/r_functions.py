@@ -1,5 +1,4 @@
 import math
-import random
 
 import numpy as np
 
@@ -51,13 +50,25 @@ def runif(x: int) -> list:
     """
     Generate a list of x random numbers uniformly distributed between 0 and 1.
 
+    Uses NumPy's global random generator, so the sampling is reproducible
+    whenever the user seeds it (e.g. via the `random_state` arguments of the
+    `wgrp` API).
+
     Args:
         x: Number of random numbers to generate.
 
     Returns:
         list: List of random numbers.
+
+    Examples:
+        >>> np.random.seed(42)
+        >>> a = runif(3)
+        >>> np.random.seed(42)
+        >>> b = runif(3)
+        >>> a == b
+        True
     """
-    return [random.uniform(0, 1) for _ in range(x)]
+    return np.random.uniform(0, 1, size=x).tolist()
 
 
 def isfinite(x) -> bool:

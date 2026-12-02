@@ -201,8 +201,10 @@ def qwgrp(
         Reliability Engineering & System Safety, 207, 107325. https://doi.org/10.1016/j.ress.2021.107325
 
     """
-    
-    np.random.seed(0)
+    # No seeding happens inside the library: the sampling uses NumPy's global
+    # random generator and reproducibility is controlled by the user (e.g.
+    # via the `random_state` arguments of the `wgrp` API).
+
     if failures_predict_count:
         x = []
         virtualAges = []

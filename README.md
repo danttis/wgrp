@@ -103,6 +103,19 @@ The entries in `optimizer_options` are passed to `pyswarm.pso` for particle
 swarm or to `scipy.optimize.dual_annealing` for simulated annealing. Parameters
 that define the objective function or search bounds cannot be overridden.
 
+By default `predict` reports a 95% prediction interval (quantiles 2.5% and
+97.5%). Any other pair of quantiles can be set instead:
+
+```python
+# 90% prediction interval (columns Quantile_5 and Quantile_95 in df_)
+predictions = model.predict(3, quantiles=(0.05, 0.95))
+```
+
+Predictions are reproducible: the bootstrap sampling is seeded by
+`random_state` (default `0`), so the same fitted model and arguments always
+lead to the same forecasts. Pass `random_state=None` to let the sampling vary
+from call to call. The same control is available in `plot`.
+
 The per-formalism estimates are stored in `model.mle_objs_` (with information
 criteria), so you can compare formalisms yourself.
 
