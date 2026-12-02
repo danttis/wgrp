@@ -150,8 +150,8 @@ See the [Update WGRP notebook](Update%20WGRP%20-%20code.ipynb) for the full comp
 ## Documentation and examples
 
 - Full API documentation: [WGRP — Read the Docs](https://wgrp.readthedocs.io/en/latest/)
-- General usage examples: [Example_of_use.ipynb](Example_of_use.ipynb)
-- Online vs. batch comparison: [Update WGRP notebook](Update%20WGRP%20-%20code.ipynb)
+- General usage examples: [Example_of_use.ipynb](https://github.com/danttis/wgrp/blob/main/Example_of_use.ipynb)
+- Online vs. batch comparison: [Update WGRP notebook](https://github.com/danttis/wgrp/blob/main/Example_of_use.ipynb)
 
 ## Development
 
