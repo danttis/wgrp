@@ -34,11 +34,23 @@ class MleWgrp:
         PLoS ONE, 10(7), e0133772. https://doi.org/10.1371/journal.pone.0133772
     """
 
-    def __init__(self, x, p_parameters, random_state=0, optimizer="ps"):
+    def __init__(
+        self,
+        x,
+        p_parameters,
+        random_state=0,
+        optimizer="ps",
+        optimizer_options=None,
+    ):
         self.x = x
         self.p_parameters = p_parameters
         self.random_state = random_state
         self.optimizer = optimizer
+        if optimizer_options is not None and not isinstance(
+            optimizer_options, dict
+        ):
+            raise TypeError("optimizer_options must be a dictionary")
+        self.optimizer_options = dict(optimizer_options or {})
         self.n = len(x)
         np.random.seed(self.random_state)
         self.FORMALISM = Parameters().FORMALISM
@@ -141,8 +153,31 @@ class MleWgrp:
                     [1] * self.n
                 )  # Upper limits for generic propagation
 
-        # Control configuration for optimization (PSO)
-        options = {'maxiter': 1000, 'debug': False}
+        ps_options = {'maxiter': 1000, 'debug': False, 'swarmsize': 1000}
+        sa_options = {
+            'maxiter': 10000,
+            'initial_temp': 40,
+            'maxfun': 5000,
+            'no_local_search': False,
+            'minimizer_kwargs': {'method': 'L-BFGS-B'},
+        }
+        optimizer_options = dict(self.optimizer_options)
+
+        reserved_options = {'func', 'bounds', 'lower', 'upper', 'args'}
+        conflicting_options = reserved_options.intersection(
+            optimizer_options
+        )
+        if conflicting_options:
+            conflicting = ', '.join(sorted(conflicting_options))
+            raise ValueError(
+                f"optimizer_options cannot override reserved parameters: "
+                f"{conflicting}"
+            )
+
+        if self.optimizer == "ps":
+            ps_options.update(optimizer_options)
+        else:
+            sa_options.update(optimizer_options)
 
         @contextmanager
         def suppress_stdout():
@@ -163,15 +198,20 @@ class MleWgrp:
         # so the resulting numpy RuntimeWarnings are just noise and are
         # silenced in this scope only.
         if self.optimizer == "ps":
+            ps_seed = ps_options.pop('seed', self.random_state)
             with suppress_stdout(), np.errstate(all='ignore'):
                 result = pso(
-                    MleWgrp(self.x, self.p_parameters, self.random_state).objective_function,
+                    MleWgrp(
+                        self.x,
+                        self.p_parameters,
+                        self.random_state,
+                        optimizer=self.optimizer,
+                    ).objective_function,
                     lower,
                     upper,
-                    swarmsize=1000,
                     args=(),
-                    seed=self.random_state,
-                    **options
+                    seed=ps_seed,
+                    **ps_options
                 )
             # pyswarm >= 1.0 returns a scipy-compatible OptimizeResult
             # (fields `x` and `fun`) instead of the (optimum, value) tuple
@@ -183,15 +223,18 @@ class MleWgrp:
             optimum_value = -value
             
         else:
+            sa_seed = sa_options.pop('seed', self.random_state)
             with suppress_stdout(), np.errstate(all='ignore'):
                 result = optimize.dual_annealing(
-                    func=MleWgrp(self.x, self.p_parameters, self.random_state).objective_function,
+                    func=MleWgrp(
+                        self.x,
+                        self.p_parameters,
+                        self.random_state,
+                        optimizer=self.optimizer,
+                    ).objective_function,
                     bounds=bounds,
-                    maxiter=10000,
-                    initial_temp=40,
-                    maxfun=5000,
-                    no_local_search=False,
-                    minimizer_kwargs={'method': 'L-BFGS-B'},
+                    seed=sa_seed,
+                    **sa_options
                 )
 
             optimum = result.x

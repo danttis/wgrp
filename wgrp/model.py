@@ -7,7 +7,14 @@ from wgrp.getcomputer import _getMLE_objs
 from wgrp.moments import _sample_conditional_moments
 
 
-def _fit(data, time_unit='days', cumulative=False, random_state=0, optimizer="ps"):
+def _fit(
+    data,
+    time_unit='days',
+    cumulative=False,
+    random_state=0,
+    optimizer="ps",
+    optimizer_options=None,
+):
     if isinstance(data, pd.DataFrame):
         data = data.squeeze()  
 
@@ -44,7 +51,8 @@ def _fit(data, time_unit='days', cumulative=False, random_state=0, optimizer="ps
         interventionsTypes=event_types,
         b=1,
         random_state = random_state,
-        optimizer=optimizer
+        optimizer=optimizer,
+        optimizer_options=optimizer_options,
     )
 
     return mle_objs, TBEs
@@ -141,7 +149,15 @@ class wgrp_model:
         self.parameters = None
         self.n_steps_ahead = None
 
-    def fit(self, data, time_unit='days', cumulative=False, random_state=0, optimizer="ps"):
+    def fit(
+        self,
+        data,
+        time_unit='days',
+        cumulative=False,
+        random_state=0,
+        optimizer="ps",
+        optimizer_options=None,
+    ):
         """
         Fits WGRP models to the provided data. Although the function does not return anything explicitly, 
         it computes the `mle_objs_` attribute, a list of Maximum Likelihood Estimation (MLE) objects, and 
@@ -162,6 +178,10 @@ class wgrp_model:
                 `cumulative = True` (e.g. [2, 6, 9, 14]). 
             optimizer (str): 
                 Selects the type of optimizer to use, either "ps" for particle swarm (default) or "sa" for simulated annealing.
+            optimizer_options (dict, optional):
+                Additional parameters passed to the selected optimizer. Particle
+                swarm options are passed to `pyswarm.pso`; simulated annealing
+                options are passed to `scipy.optimize.dual_annealing`.
 
 
 
@@ -172,7 +192,14 @@ class wgrp_model:
         """
         # Calls the fit_f method of Fit_grp to fit the model
         self.time_unit = time_unit
-        self.mle_objs_, self.TBEs_ = _fit(data, time_unit, cumulative, random_state, optimizer)
+        self.mle_objs_, self.TBEs_ = _fit(
+            data,
+            time_unit,
+            cumulative,
+            random_state,
+            optimizer,
+            optimizer_options,
+        )
 
     def predict(self, n_forecasts=1, n_steps_ahead=0, random_series=10000, top_n_series=3):
             """
