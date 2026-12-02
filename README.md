@@ -36,7 +36,7 @@ The `wgrp` package is a data science tool for analyzing generalized renewal proc
 ## Features
 
 - **Batch estimation** (`wgrp_model`): fits the parameters `a`, `b`, and `q` of the WGRP model for **five maintenance formalisms in a single call**, and automatically selects the best one by information criteria at prediction time.
-- **Prediction and plotting**: `n`-step-ahead forecasts built from bootstrap simulations, plus a comparison plot of the observed series and predicted quantiles.
+- **Prediction and plotting**: `n`-step-ahead forecasts built from bootstrap simulations, plus a comparison plot of the observed series and predicted quantiles. The point forecast (`best_prediction`) is a conditional expected trajectory: the theoretical conditional mean (Eq. 5) chained on the fitted virtual ages, calibrated against the observed cumulative times via isotonic regression and, for the future interventions, conditioned on the state left by the last observed intervention.
 - **Online (streaming) estimation** (`wgrp_online_model`): exact O(1) state updates per event, never refitting from scratch — see [below](#online-streaming-version).
 - **Choice of optimizer**: particle swarm (`optimizer="ps"`, default) or dual simulated annealing (`optimizer="sa"`) for the global fit.
 - **Standard data-science API**: `fit`/`predict`/`plot` methods, similar to those available in machine learning packages.

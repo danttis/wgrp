@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from wgrp.base_functions import Get, Parameters
-from wgrp.compute import _validate_quantiles, _simulate_forward_times
+from wgrp.compute import _validate_quantiles, _simulate_forward_times, _isotonic_regression_fit
 from wgrp.model import wgrp_model
 from wgrp import mle_wgrp
 from wgrp.mle_wgrp import MleWgrp
@@ -164,6 +164,49 @@ def test_predict_conditional_custom_quantiles():
     )
 
     assert "Quantile_5" in df.columns and "Quantile_95" in df.columns
+
+
+def test_isotonic_regression_fit_pools_violations():
+    # already monotone: the fit is the identity
+    fitted = _isotonic_regression_fit([1, 2, 3], [1.0, 2.0, 3.0])
+    assert np.allclose(fitted, [1.0, 2.0, 3.0])
+
+    # a decreasing pair is pooled into its least-squares monotone mean
+    fitted = _isotonic_regression_fit([1, 2, 3], [3.0, 1.0, 2.0])
+    assert np.allclose(fitted, [2.0, 2.0, 2.0])
+
+    # unsorted regressor: fitted values must come back in the input order
+    # and be non-decreasing in x (x=1 -> 0, x=2 -> 1, x=3 -> 2)
+    fitted = _isotonic_regression_fit([3, 1, 2], [2.0, 0.0, 1.0])
+    assert np.allclose(fitted, [2.0, 0.0, 1.0])
+
+
+def test_predict_best_prediction_is_conditional_trajectory():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    n = len(random_values)
+    model.predict(3, random_series=200, random_state=1)
+
+    df = model.predictions["dataframe"]
+    bp = df["best_prediction"].values
+
+    # full trajectory over the n observed + m forecast interventions
+    assert len(bp) == n + 3
+    # cumulative intervention times are strictly increasing
+    assert (np.diff(bp) > 0).all()
+    # it lives on the absolute observed scale: the in-sample part must be
+    # comparable to the observed cumulative times (no artificial offset)
+    observed = np.cumsum(random_values)
+    assert np.allclose(bp[:n], observed, rtol=0.5)
+    # and the future part continues from the last observed cumulative time
+    assert bp[n - 1] >= observed[-1] - 1e-6
+    assert (bp[n:] > observed[-1]).all()
+
+    # the future part must equal the conditional forecast (CondMean of
+    # predict_conditional) plus the isotonic drift correction
+    drift = model.predictions["best_prediction_drift"]
+    cond = model.predict_conditional(3, random_series=200, random_state=1)
+    assert np.allclose(bp[n:], cond["CondMean"].values + drift, atol=0.05)
 
 
 def test_predict_invalid_quantiles_raise_before_computing():

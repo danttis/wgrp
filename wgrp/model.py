@@ -1,10 +1,11 @@
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from wgrp.compute import _cumulative_forecast_times, bootstrap_sample, add_time_diffs, _summarize_ics_and_parameters_table, _compute_forecasting_table, accumulate_values, _validate_quantiles, _simulate_forward_times
+from wgrp.compute import _cumulative_forecast_times, bootstrap_sample, add_time_diffs, _summarize_ics_and_parameters_table, _compute_forecasting_table, accumulate_values, _validate_quantiles, _simulate_forward_times, _isotonic_regression_fit
 from wgrp.base_functions import Get, Parameters
 from wgrp.getcomputer import _getMLE_objs
-from wgrp.moments import _sample_conditional_moments
+from wgrp.moments import _sample_conditional_moments, _conditional_moments
+from wgrp.virtual_ages import _get_virtual_ages_and_a
 
 
 def _fit(
@@ -96,10 +97,59 @@ def _pred(
     # Verifica se propagations é nulo (RP ou NHPP).
     if optimum['propagations'] is None:
         optimum['propagations'] = np.ones(n)
+    # The online/streaming model objects do not carry the virtual ages:
+    # recompute them from the fitted parameters when needed.
+    if optimum.get('virtualAges') is None:
+        optimum['virtualAges'] = _get_virtual_ages_and_a(
+            optimum['b'], optimum['q'], optimum['propagations'], TBEs
+        )['virtualAges']
 
     cF = np.sum(TBEs)
     m = n_forecasts
-    
+
+    # ---- best_prediction: conditional expected trajectory ----
+    # In-sample part: theoretical conditional means E(X_i | v_{i-1}) (Eq. 5
+    # of Ferreira et al., 2015) chained on the virtual ages fitted over the
+    # observed history, calibrated against the observed cumulative times
+    # via isotonic regression (least-squares monotone fit, PAVA).
+    a_opt, b_opt, q_opt = optimum['a'], optimum['b'], optimum['q']
+    expected_ins = np.zeros(n)
+    v_prev = 0
+    for i in range(n):
+        expected_ins[i] = _conditional_moments(
+            {'a': a_opt, 'b': b_opt}, v_prev
+        )['mean']
+        v_prev = optimum['virtualAges'][i]
+    fitted_cumulative = np.cumsum(expected_ins)
+    observed_cumulative = np.cumsum(TBEs)
+    calibrated_fit = _isotonic_regression_fit(
+        fitted_cumulative, observed_cumulative
+    )
+    # Terminal level bias of the model expectations over the observed
+    # history: applied as a drift correction to the future path.
+    drift = calibrated_fit[-1] - fitted_cumulative[-1]
+
+    # Future part: expected interarrival times conditioned on the virtual
+    # age left by the last observed intervention (Eq. 5 chained), anchored
+    # at the last observed cumulative time. The types of the future
+    # interventions are unknown, so their mixed Kijima coefficient is the
+    # average of the ones fitted on the observed interventions.
+    future_propagations = np.repeat(np.mean(optimum['propagations']), m)
+    future_parameters = get_parameters(
+        nSamples=random_series,
+        nInterventions=m,
+        a=a_opt,
+        b=b_opt,
+        q=q_opt,
+        propagations=future_propagations,
+        previousVirtualAge=optimum['virtualAges'][-1],
+    )
+    future_means = _sample_conditional_moments(future_parameters)['mean']
+    future_cumulative = observed_cumulative[-1] + np.cumsum(future_means)
+
+    conditional_trajectory = np.concatenate(
+        (calibrated_fit, future_cumulative + drift)
+    )
 
     # For the out-of-sample events the intervention type is unknown, so the
     # mixed Kijima propagation is kept at the average of the coefficients
@@ -136,9 +186,11 @@ def _pred(
         probability_of_failure=n_forecasts,
         top_n_series=top_n_series,
         quantiles=quantiles,
+        conditional_trajectory=conditional_trajectory,
     )
 
     forecasting_final = _compute_forecasting_table(forecasting, initial_time=10)
+    forecasting_final['best_prediction_drift'] = drift
 
     return forecasting_final, optimum, df, parameters
 
@@ -365,9 +417,11 @@ class wgrp_model:
                 prediction process. The default is 10,000. This method generates random series and averages
                 them to return a more robust prediction. Increasing this number may lead to slower performance
                 but potentially more accurate results.
-                top_n_series (int, optional): Specifies the number of best series (with the lowest RMSE) to be
-                selected for averaging. The default is 3. The final prediction will be the average of these
-                top series.
+                top_n_series (int, optional): Deprecated: kept for backward
+                compatibility, no longer used. The `best_prediction` used to be
+                the average of the `top_n_series` bootstrap paths that best
+                tracked the observed series (a selection that cherry-picks
+                in-sample noise and is dominated by state-based forecasting).
                 quantiles (tuple of 2 float, optional): The lower and upper quantiles of the prediction
                 interval, in any order. The default is `(0.025, 0.975)`, i.e. a 95% interval, whose
                 bounds appear in `self.df_` as the `Quantile_2.5` and `Quantile_97.5` columns. Any other
@@ -380,7 +434,20 @@ class wgrp_model:
                 `random_state=None` to let the sampling vary from call to call.
 
             Returns:
-                Array: Returns the n-step-ahead forecast estimated from the best series defined in `top_n_series`.
+                Array: Returns the n-step-ahead conditional forecast of the
+                cumulative intervention times (`best_prediction` column of
+                `self.df_`, from the (n+1)-th intervention on).
+
+            Notes:
+                The `best_prediction` is a conditional expected trajectory:
+                over the observed history it is the theoretical conditional
+                mean E(X | a, b, v) (Eq. 5 of Ferreira et al., 2015) chained
+                on the fitted virtual ages, calibrated against the observed
+                cumulative times via isotonic regression; for the future
+                interventions it is the expected interarrival time conditioned
+                on the virtual age left by the last observed intervention,
+                anchored at the last observed cumulative time (plus the
+                calibrated terminal drift). See also `predict_conditional`.
 
             Examples:
                 >>> TBEs = [0.2, 1, 5, 7, 89, 21, 12]
