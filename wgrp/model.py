@@ -70,7 +70,14 @@ def _pred(
     random_series=10000,
     top_n_series=3,
     quantiles=(0.025, 0.975),
+    random_state=0,
 ):
+    if random_state is not None:
+        # Reproducibility is the user's decision: seed the (NumPy-based)
+        # sampling once here, so the bootstrap draws are reproducible
+        # whenever the same `random_state` is informed.
+        np.random.seed(random_state)
+
     df = _summarize_ics_and_parameters_table(mle_objs, TBEs)[
         'df1'
     ]
@@ -217,6 +224,7 @@ class wgrp_model:
         random_series=10000,
         top_n_series=3,
         quantiles=(0.025, 0.975),
+        random_state=0,
     ):
             """
             Makes future (out-of-sample) forecasts based on the desired number of steps ahead.
@@ -244,6 +252,10 @@ class wgrp_model:
                 pair of distinct probabilities in (0, 1) can be used instead -- e.g.
                 `quantiles=(0.05, 0.95)` for a 90% interval, reported as `Quantile_5` and
                 `Quantile_95`.
+                random_state (int or None, optional): Seed of the random generator that drives the
+                bootstrap sampling. The default is 0, making the predictions reproducible: the same
+                fitted model, arguments, and `random_state` always lead to the same forecasts. Pass
+                `random_state=None` to let the sampling vary from call to call.
 
             Returns:
                 Array: Returns the n-step-ahead forecast estimated from the best series defined in `top_n_series`.
@@ -262,17 +274,23 @@ class wgrp_model:
             _validate_quantiles(quantiles)
             self.predictions, self.optimum_, self.df_, self.parameters = _pred(
                 n_forecasts, list(self.mle_objs_), list(self.TBEs_), n_steps_ahead,
-                random_series, top_n_series, quantiles
+                random_series, top_n_series, quantiles, random_state
             )
             return self.predictions['dataframe']['best_prediction'].iloc[len(self.TBEs_)-1:].values
     
-    def plot(self, n_random_series=10):
+    def plot(self, n_random_series=10, random_state=0):
         """
         Plots a comparison of real series, bootstrapped series, and predicted quantiles with optional random series.
 
         Parameters:
             n_random_series : int, optional
                 The number of random series to be generated from the bootstrap samples. Default is 10.
+            random_state : int or None, optional
+                Seed of the random generator that drives the plotted bootstrap
+                series. The default is 0, making the plot reproducible: the
+                same fitted model and arguments always lead to the same gray
+                series. Pass `random_state=None` to let them vary from call to
+                call.
 
         Description:
             This function generates a plot that displays:
@@ -282,12 +300,16 @@ class wgrp_model:
             - The 'best quantile' and the 'best prediction'.
             - The end of the training data marked with a vertical dashed green line.
 
-        The plot visually compares the actual data with the predictions and quantiles, giving insights into how well 
+        The plot visually compares the actual data with the predictions and quantiles, giving insights into how well
         the model fits the observed series.
-        
+
         Returns:
             None: The function displays a matplotlib plot.
         """
+
+        # Reproducibility of the plotted series is the user's decision.
+        if random_state is not None:
+            np.random.seed(random_state)
 
         # Set the number of samples for the bootstrap
         self.parameters['nSamples'] = n_random_series

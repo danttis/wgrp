@@ -1,4 +1,3 @@
-import random as pyrandom
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,6 +8,7 @@ from wgrp.compute import _validate_quantiles
 from wgrp.model import wgrp_model
 from wgrp import mle_wgrp
 from wgrp.mle_wgrp import MleWgrp
+from wgrp.r_functions import runif
 
 random_values = [10, 12, 15, 4, 56, 12, 22, 13]
 
@@ -62,9 +62,6 @@ def test_predict_custom_quantiles():
     model = wgrp_model()
     model.fit(random_values, optimizer_options=fast_fit)
 
-    # qwgrp samples via the stdlib `random` module, so seed it to make the
-    # two predict calls below comparable
-    pyrandom.seed(0)
     model.predict(2, random_series=200, quantiles=(0.05, 0.95))
     df = model.predictions["dataframe"].copy()
     assert "Quantile_5" in df.columns and "Quantile_95" in df.columns
@@ -74,11 +71,49 @@ def test_predict_custom_quantiles():
     }
 
     # the narrower 90% interval must lie inside the default 95% one
-    pyrandom.seed(0)
     model.predict(2, random_series=200)
     df_95 = model.predictions["dataframe"]
     assert (df_95["Quantile_2.5"] <= df["Quantile_5"]).all()
     assert (df_95["Quantile_97.5"] >= df["Quantile_95"]).all()
+
+
+def test_runif_uses_numpy_global_generator():
+    # the sampling must be reproducible via numpy seeding: the library
+    # itself no longer seeds anything internally
+    np.random.seed(42)
+    draws_a = runif(5)
+    np.random.seed(42)
+    draws_b = runif(5)
+    assert draws_a == draws_b
+
+    np.random.seed(42)
+    draws_c = runif(5)
+    assert draws_a == draws_c
+
+
+def test_predict_reproducible_with_same_random_state():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+
+    model.predict(2, random_series=200, random_state=7)
+    df_a = model.predictions["dataframe"].copy()
+    model.predict(2, random_series=200, random_state=7)
+    df_b = model.predictions["dataframe"]
+
+    cols = ["Quantile_2.5", "Mean", "Quantile_97.5"]
+    assert (df_a[cols].values == df_b[cols].values).all()
+
+
+def test_predict_varies_with_different_random_state():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+
+    model.predict(2, random_series=200, random_state=1)
+    df_a = model.predictions["dataframe"]
+    model.predict(2, random_series=200, random_state=2)
+    df_b = model.predictions["dataframe"]
+
+    assert (df_a["Quantile_97.5"].values != df_b["Quantile_97.5"].values).any()
 
 
 def test_predict_invalid_quantiles_raise_before_computing():
