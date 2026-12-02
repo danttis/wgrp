@@ -71,7 +71,40 @@ predictions = model.predict(1)
 model.plot()
 ```
 
-`fit` accepts a `random_state` for reproducibility and an `optimizer` (`"ps"` for particle swarm, `"sa"` for simulated annealing). The per-formalism estimates are stored in `model.mle_objs_` (with information criteria), so you can compare formalisms yourself.
+`fit` accepts a `random_state` for reproducibility, an `optimizer` (`"ps"` for
+particle swarm, `"sa"` for simulated annealing), and an optional
+`optimizer_options` dictionary for configuring the selected optimizer.
+
+```python
+# Particle swarm
+model.fit(
+    data,
+    optimizer="ps",
+    optimizer_options={
+        "swarmsize": 500,
+        "maxiter": 500,
+        "seed": 42,
+    },
+)
+
+# Dual simulated annealing
+model.fit(
+    data,
+    optimizer="sa",
+    optimizer_options={
+        "maxiter": 5000,
+        "initial_temp": 30,
+        "seed": 42,
+    },
+)
+```
+
+The entries in `optimizer_options` are passed to `pyswarm.pso` for particle
+swarm or to `scipy.optimize.dual_annealing` for simulated annealing. Parameters
+that define the objective function or search bounds cannot be overridden.
+
+The per-formalism estimates are stored in `model.mle_objs_` (with information
+criteria), so you can compare formalisms yourself.
 
 ## Supported formalisms
 
