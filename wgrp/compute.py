@@ -7,6 +7,7 @@ from wgrp.base_functions import Parameters
 from wgrp.wgrp_functions import ic_wgrp, qwgrp
 
 FORMALISM = Parameters().FORMALISM
+INTERVENTION_TYPE = Parameters().INTERVENTION_TYPE
 
 def _root_mean_squared_error(y_true, y_pred):
     y_true = np.asarray(y_true)
@@ -555,8 +556,9 @@ def _summarize_ics_and_parameters_table(mle_objs, x, nDecs=2):
             row_i['y_prev'] = 0
             row_i['y_corr'] = 0
         elif NM_i == FORMALISM['INTERVENTION_TYPE']:
-            row_i['y_prev'] = mle_i['optimum'][1]
-            row_i['y_corr'] = mle_i['optimum'][2]
+            thetas_i = mle_i.get('thetas') or {}
+            row_i['y_prev'] = thetas_i.get(INTERVENTION_TYPE['PM'])
+            row_i['y_corr'] = thetas_i.get(INTERVENTION_TYPE['CM'])
         df = pd.concat([df, pd.DataFrame([row_i])], ignore_index=True)
 
     bestIndex = df['BIC'].idxmin()

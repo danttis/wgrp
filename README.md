@@ -129,7 +129,7 @@ criteria), so you can compare formalisms yourself.
 | NHPP (Non-Homogeneous Poisson Process) | 1 | Minimal repair: the system is as bad as old after each intervention |
 | Kijima I | estimated | Imperfect repair whose restoration acts only on the most recent interarrival time (`v ← v + q·x`) |
 | Kijima II | estimated | Imperfect repair whose restoration acts on the whole accumulated virtual age (`v ← q·(v + x)`) |
-| Intervention type-based | estimated | Propagation depends on the type of intervention (preventive vs. corrective) |
+| Intervention type-based | estimated | Mixed Kijima model [[1]](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0133772): the propagation depends on the type of each intervention (preventive vs. corrective), with one coefficient `θ` per type present in the data (`θ = 1` → Kijima I, `θ = 0` → Kijima II for that type). Requires a DataFrame with `date` and `event_type` columns |
 
 Kijima I and Kijima II [[1]](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0133772) are useful for studying how partial or imperfect maintenance affects the time to the next failure: `q` between 0 and 1 interpolates between a perfect repair (RP) and a minimal repair (NHPP).
 

@@ -6,6 +6,29 @@ from wgrp.r_functions import *
 from wgrp.virtual_ages import get_sample_virtual_ages, virtual_age
 
 
+def _count_intervention_types(optimum_obj: dict) -> int:
+    """
+    Number of mixed Kijima coefficients (theta) estimated by the
+    'Intervention type-based' formalism: one per intervention type present
+    in the data.
+
+    Parameters:
+        optimum_obj (dict):
+            A WGRP model. An object returned from the `get_mle_objs` function call.
+
+    Returns:
+        int: The number of estimated theta coefficients.
+    """
+    thetas = optimum_obj.get('thetas')
+    if thetas:
+        return len(thetas)
+    types = optimum_obj.get('parameters', {}).get('interventionsTypes')
+    if types is None or isinstance(types, str):
+        return 1
+    types = list(types)
+    return 1 if len(types) == 1 else len(set(types))
+
+
 def ic_wgrp(optimum_obj: dict, x) -> dict:
     """
     Compute classical Information Criteria values intrinsic to the Weibull-based
@@ -57,7 +80,9 @@ def ic_wgrp(optimum_obj: dict, x) -> dict:
     elif formalism == parameters.FORMALISM['KIJIMA_II']:
         nPar = 3
     elif formalism == parameters.FORMALISM['INTERVENTION_TYPE']:
-        nPar = 5
+        # a, b, q plus one mixed Kijima coefficient (theta) per
+        # intervention type present in the data.
+        nPar = 3 + _count_intervention_types(optimum_obj)
     elif formalism == parameters.FORMALISM['GENERIC_PROPAGATION']:
         nPar = 3 + n
 
