@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from wgrp.compute import _cumulative_forecast_times, bootstrap_sample, add_time_diffs, _summarize_ics_and_parameters_table, _compute_forecasting_table, accumulate_values
+from wgrp.compute import _cumulative_forecast_times, bootstrap_sample, add_time_diffs, _summarize_ics_and_parameters_table, _compute_forecasting_table, accumulate_values, _validate_quantiles
 from wgrp.base_functions import Get, Parameters
 from wgrp.getcomputer import _getMLE_objs
 from wgrp.moments import _sample_conditional_moments
@@ -62,11 +62,19 @@ get_parameters = Get().get_parameters
 get_optim = Get().get_optimum
 
 
-def _pred(n_forecasts, mle_objs, TBEs, n_steps_ahead = 0, random_series=10000, top_n_series=3):
+def _pred(
+    n_forecasts,
+    mle_objs,
+    TBEs,
+    n_steps_ahead=0,
+    random_series=10000,
+    top_n_series=3,
+    quantiles=(0.025, 0.975),
+):
     df = _summarize_ics_and_parameters_table(mle_objs, TBEs)[
         'df1'
     ]
-    
+
     # probabilityOfFailure = 5   # revisar
     # globals()['quantile']
     n = len(TBEs)
@@ -108,8 +116,9 @@ def _pred(n_forecasts, mle_objs, TBEs, n_steps_ahead = 0, random_series=10000, t
         conditional_means=theoreticalMoments,
         parameters=parameters,
         probability_of_failure=n_forecasts,
-        top_n_series=top_n_series
-    ) 
+        top_n_series=top_n_series,
+        quantiles=quantiles,
+    )
 
     forecasting_final = _compute_forecasting_table(forecasting, initial_time=10)
 
@@ -124,11 +133,11 @@ class wgrp_model:
     events (TBEs) data and returning a DataFrame with the parameters of a 
     number of WGRP formalisms (i.e. Renew Processes - RP, Non-Homogeneous Poisson Processes - NHPP, Kijima I, 
     Kijima II, and Intervention type-based models). Further, a list with the TBEs is returned.
-    - `predict`: Also works similarly to machine learning packages, receiving the number of events for 
-    which the times until occurrence must be forecasted (i.e. out-of-sample predictions) and returning a 
-    DataFrame with four columns: the index of each event, the 2.5% quantile (i.e. the lower bound of the
-      95% confidence interval), the 97.5% quantile (i.e. the upper bound of the 95% confidence interval), 
-      and the mean value of the times to occur the events under study.
+    - `predict`: Also works similarly to machine learning packages, receiving the number of events for
+    which the times until occurrence must be forecasted (i.e. out-of-sample predictions) and returning a
+    DataFrame with the index of each event, the quantiles of the prediction interval (2.5% and 97.5% by
+    default, configurable via the `quantiles` argument), and the mean value of the times to occur the
+    events under study.
 
     - Objects:
         The class provides some objects used in modeling that are also directly accessible:
@@ -201,27 +210,40 @@ class wgrp_model:
             optimizer_options,
         )
 
-    def predict(self, n_forecasts=1, n_steps_ahead=0, random_series=10000, top_n_series=3):
+    def predict(
+        self,
+        n_forecasts=1,
+        n_steps_ahead=0,
+        random_series=10000,
+        top_n_series=3,
+        quantiles=(0.025, 0.975),
+    ):
             """
             Makes future (out-of-sample) forecasts based on the desired number of steps ahead.
 
             Attributes:
-                self.optimum_: Stores the optimum value calculated during the prediction process. It is 
+                self.optimum_: Stores the optimum value calculated during the prediction process. It is
                 updated with each call of the predict function.
-                self.df_: Stores the DataFrame used in the prediction calculations. It is updated with new 
+                self.df_: Stores the DataFrame used in the prediction calculations. It is updated with new
                 predictions each time the predict function is called.
 
             Parameters:
                 n_forecasts (int): Number of future events to be calculated.
-                n_steps_ahead (int, optional): Number of events to be considered in the future. 
+                n_steps_ahead (int, optional): Number of events to be considered in the future.
                 Default is 0.
-                random_series (int, optional): Specifies the number of random series to be generated for the 
-                prediction process. The default is 10,000. This method generates random series and averages 
-                them to return a more robust prediction. Increasing this number may lead to slower performance 
+                random_series (int, optional): Specifies the number of random series to be generated for the
+                prediction process. The default is 10,000. This method generates random series and averages
+                them to return a more robust prediction. Increasing this number may lead to slower performance
                 but potentially more accurate results.
-                top_n_series (int, optional): Specifies the number of best series (with the lowest RMSE) to be 
-                selected for averaging. The default is 3. The final prediction will be the average of these 
+                top_n_series (int, optional): Specifies the number of best series (with the lowest RMSE) to be
+                selected for averaging. The default is 3. The final prediction will be the average of these
                 top series.
+                quantiles (tuple of 2 float, optional): The lower and upper quantiles of the prediction
+                interval, in any order. The default is `(0.025, 0.975)`, i.e. a 95% interval, whose
+                bounds appear in `self.df_` as the `Quantile_2.5` and `Quantile_97.5` columns. Any other
+                pair of distinct probabilities in (0, 1) can be used instead -- e.g.
+                `quantiles=(0.05, 0.95)` for a 90% interval, reported as `Quantile_5` and
+                `Quantile_95`.
 
             Returns:
                 Array: Returns the n-step-ahead forecast estimated from the best series defined in `top_n_series`.
@@ -236,8 +258,11 @@ class wgrp_model:
                 q = 1
             """
 
+            # Fail fast on invalid quantiles, before any heavy computation.
+            _validate_quantiles(quantiles)
             self.predictions, self.optimum_, self.df_, self.parameters = _pred(
-                n_forecasts, list(self.mle_objs_), list(self.TBEs_), n_steps_ahead, random_series, top_n_series
+                n_forecasts, list(self.mle_objs_), list(self.TBEs_), n_steps_ahead,
+                random_series, top_n_series, quantiles
             )
             return self.predictions['dataframe']['best_prediction'].iloc[len(self.TBEs_)-1:].values
     
@@ -274,6 +299,14 @@ class wgrp_model:
         real_serie = accumulate_values(self.TBEs_)
 
         best_quantile = self.predictions['best_quantile']
+
+        # The quantile columns are named after the quantiles chosen in the
+        # last `predict` call (e.g. 'Quantile_2.5'/'Quantile_97.5' for the
+        # default 95% interval, 'Quantile_5'/'Quantile_95' for a 90% one).
+        quantile_names = self.predictions.get(
+            'quantile_names', {'lower': 'Quantile_2.5', 'upper': 'Quantile_97.5'}
+        )
+
         # Create a figure and axis for plotting
         fig, ax = plt.subplots()
 
@@ -281,14 +314,14 @@ class wgrp_model:
         for i in range(random_series.shape[0]):
             ax.plot(accumulate_values(random_series[i, :]), label=None, color='gray', linewidth=0.5)
 
-        # Plot the predicted upper quantile (97.5%)
-        ax.plot(self.predictions['dataframe']['Quantile_97.5'], label='Theoretical Quantiles', color='black')
+        # Plot the predicted upper quantile
+        ax.plot(self.predictions['dataframe'][quantile_names['upper']], label='Theoretical Quantiles', color='black')
 
         # Plot the predicted mean of the WGRP model
         ax.plot(self.predictions['dataframe']['Mean'], label='WGRP Mean', color='red')
 
-        # Plot the predicted lower quantile (2.5%)
-        ax.plot(self.predictions['dataframe']['Quantile_2.5'], label=None, color='black')
+        # Plot the predicted lower quantile
+        ax.plot(self.predictions['dataframe'][quantile_names['lower']], label=None, color='black')
 
         # Plot the 'best quantile' in orange
         ax.plot(self.predictions['dataframe']['newQuantile'], label=f'Best Quantile {best_quantile}', color='orange')
