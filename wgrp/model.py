@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from wgrp.compute import _cumulative_forecast_times, bootstrap_sample, add_time_diffs, _summarize_ics_and_parameters_table, _compute_forecasting_table, accumulate_values, _validate_quantiles
+from wgrp.compute import _cumulative_forecast_times, bootstrap_sample, add_time_diffs, _summarize_ics_and_parameters_table, _compute_forecasting_table, accumulate_values, _validate_quantiles, _simulate_forward_times
 from wgrp.base_functions import Get, Parameters
 from wgrp.getcomputer import _getMLE_objs
 from wgrp.moments import _sample_conditional_moments
@@ -143,6 +143,114 @@ def _pred(
     return forecasting_final, optimum, df, parameters
 
 
+def _conditional_pred(
+    n_forecasts,
+    mle_objs,
+    TBEs,
+    random_series=10000,
+    quantiles=(0.025, 0.975),
+    random_state=0,
+):
+    """
+    Conditional (state-based) forecast of the next `n_forecasts` interventions.
+
+    Instead of re-simulating the whole history and cherry-picking the
+    bootstrap paths that best track the observed series (the `best_prediction`
+    scheme), this is the standard GRP forecasting scheme (Yanez et al., 2002;
+    Ferreira et al., 2015): the simulation starts from the virtual age left
+    by the last observed intervention -- `optimum['virtualAges'][-1]` -- and
+    only the future interarrival times are sampled, via the WGRP inverse
+    transform (Eq. 12 of Ferreira et al., 2015).
+
+    The point forecast is available in three flavors, all conditioned on the
+    observed state: the mean and the median of the simulated paths, and the
+    theoretical conditional mean E(X | a, b, v) (Eq. 5 of Ferreira et al.,
+    2015) chained on the expected interarrival times.
+
+    Returns:
+        dict: A dictionary containing:
+            - 'dataframe': Forecasts indexed from the (n+1)-th intervention
+              on, with the quantile bounds, the simulated mean and median,
+              and the theoretical conditional mean ('CondMean').
+            - 'optimum': The selected WGRP model (same as `predict`).
+            - 'parameters': The parameters used in the forward simulation.
+            - 'previousVirtualAge': The conditioning virtual age.
+            - 'quantile_names': Names of the quantile columns.
+    """
+    lower_q, upper_q = _validate_quantiles(quantiles)
+    df = _summarize_ics_and_parameters_table(mle_objs, TBEs)['df1']
+    optimum = get_optim(mle_objs, df)
+
+    n = len(TBEs)
+    m = n_forecasts
+
+    if optimum['propagations'] is None:
+        optimum['propagations'] = np.ones(n)
+
+    # State left by the last observed intervention: every future event is
+    # conditioned on this virtual age.
+    previous_virtual_age = optimum['virtualAges'][-1]
+
+    # The types of the future interventions are unknown, so their mixed
+    # Kijima coefficient is the average of the ones fitted on the observed
+    # interventions (for Kijima I and II this is their exact constant).
+    future_propagations = np.repeat(np.mean(optimum['propagations']), m)
+
+    tbes = _simulate_forward_times(
+        a=optimum['a'],
+        b=optimum['b'],
+        q=optimum['q'],
+        propagations=future_propagations,
+        previous_virtual_age=previous_virtual_age,
+        n_forecasts=m,
+        n_samples=random_series,
+        random_state=random_state,
+    )
+
+    # Cumulative intervention times, all starting from the last observed one
+    cum_times = np.sum(TBEs) + np.cumsum(tbes, axis=1)
+    mean = cum_times.mean(axis=0)
+    median = np.median(cum_times, axis=0)
+    lower = np.percentile(cum_times, lower_q * 100, axis=0)
+    upper = np.percentile(cum_times, upper_q * 100, axis=0)
+
+    # Theoretical conditional means (Eq. 5 of Ferreira et al., 2015),
+    # chained on the expected interarrival times.
+    parameters = get_parameters(
+        nSamples=random_series,
+        nInterventions=m,
+        a=optimum['a'],
+        b=optimum['b'],
+        q=optimum['q'],
+        propagations=future_propagations,
+        previousVirtualAge=previous_virtual_age,
+    )
+    cond_means = _sample_conditional_moments(parameters)
+    theoretical = np.sum(TBEs) + np.cumsum(cond_means['mean'])
+
+    lower_name = f"Quantile_{lower_q * 100:g}"
+    upper_name = f"Quantile_{upper_q * 100:g}"
+
+    dataframe = pd.DataFrame(
+        {
+            'Intervention': list(range(n + 1, n + m + 1)),
+            lower_name: np.round(lower, 2),
+            'Mean': np.round(mean, 2),
+            'Median': np.round(median, 2),
+            upper_name: np.round(upper, 2),
+            'CondMean': np.round(theoretical, 2),
+        }
+    )
+
+    return {
+        'dataframe': dataframe,
+        'optimum': optimum,
+        'parameters': parameters,
+        'previousVirtualAge': previous_virtual_age,
+        'quantile_names': {'lower': lower_name, 'upper': upper_name},
+    }
+
+
 class wgrp_model:
     """The `wgrp_model` class is the main function of the package and it controls all other functions.
     Although all other functions can be used separately, this class provides two main functions:
@@ -172,6 +280,7 @@ class wgrp_model:
         self.optimum_ = None
         self.df_ = None
         self.predictions = None
+        self.conditional_predictions = None
         self.time_unit = None
         self.parameters = None
         self.n_steps_ahead = None
@@ -290,6 +399,67 @@ class wgrp_model:
                 random_series, top_n_series, quantiles, random_state
             )
             return self.predictions['dataframe']['best_prediction'].iloc[len(self.TBEs_)-1:].values
+
+    def predict_conditional(
+        self,
+        n_forecasts=1,
+        random_series=10000,
+        quantiles=(0.025, 0.975),
+        random_state=0,
+    ):
+        """
+        Conditional (state-based) forecast of the next interventions.
+
+        Unlike `predict` -- whose `best_prediction` re-simulates the whole
+        history from scratch and averages the bootstrap paths that best
+        tracked the observed series -- this method conditions the forecast on
+        the current state of the system: the virtual age left by the last
+        observed intervention, as estimated by the fitted model. Only the
+        future interarrival times are sampled, via the WGRP inverse transform
+        (Eq. 12 of Ferreira et al., 2015). This is the standard GRP
+        forecasting scheme of the literature (Yanez et al., 2002; Ferreira
+        et al., 2015).
+
+        Attributes:
+            self.conditional_predictions: Stores the full result of the
+            prediction process. It is updated with each call of this function.
+
+        Parameters:
+            n_forecasts (int): Number of future events to be forecast.
+            random_series (int, optional): Number of forward-simulated
+            paths. The default is 10,000.
+            quantiles (tuple of 2 float, optional): The lower and upper
+            quantiles of the prediction interval, in any order. The default
+            is `(0.025, 0.975)` (95% interval).
+            random_state (int or None, optional): Seed of the random
+            generator that drives the forward simulation. The default is 0
+            (reproducible); pass `None` to let the sampling vary.
+
+        Returns:
+            DataFrame: Forecasts indexed from the (n+1)-th intervention on,
+            with the quantile bounds (`Quantile_2.5`/`Quantile_97.5` by
+            default), the simulated mean (`Mean`) and median (`Median`) of the
+            cumulative intervention times, and the theoretical conditional
+            mean (`CondMean`, Eq. 5 of Ferreira et al., 2015).
+
+        Examples:
+            >>> TBEs = [0.2, 1, 5, 7, 89, 21, 12]
+            >>> model = wgrp_model()
+            >>> model.fit(TBEs, time_unit='minutes')
+            >>> predictions = model.predict_conditional(2)
+        """
+
+        # Fail fast on invalid quantiles, before any heavy computation.
+        _validate_quantiles(quantiles)
+        self.conditional_predictions = _conditional_pred(
+            n_forecasts,
+            list(self.mle_objs_),
+            list(self.TBEs_),
+            random_series,
+            quantiles,
+            random_state,
+        )
+        return self.conditional_predictions['dataframe']
     
     def plot(self, n_random_series=10, random_state=0):
         """

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from wgrp.base_functions import Get, Parameters
-from wgrp.compute import _validate_quantiles
+from wgrp.compute import _validate_quantiles, _simulate_forward_times
 from wgrp.model import wgrp_model
 from wgrp import mle_wgrp
 from wgrp.mle_wgrp import MleWgrp
@@ -115,6 +115,55 @@ def test_predict_varies_with_different_random_state():
     df_b = model.predictions["dataframe"]
 
     assert (df_a["Quantile_97.5"].values != df_b["Quantile_97.5"].values).any()
+
+
+def test_simulate_forward_times_conditions_on_virtual_age():
+    # the median of the first interarrival time must match the WGRP inverse
+    # transform (Eq. 12 of Ferreira et al., 2015) with u = 0.5:
+    # x = a * ((v/a)^b - ln u)^(1/b) - v
+    a, b, q, v = 10.0, 2.0, 0.5, 5.0
+    tbes = _simulate_forward_times(a, b, q, [1.0], v, 1, 3000, random_state=3)
+
+    theoretical_median = a * ((v / a) ** b - np.log(0.5)) ** (1 / b) - v
+    assert np.isclose(np.median(tbes[:, 0]), theoretical_median, rtol=0.05)
+
+    # the second step must start from the virtual age left by the first one
+    tbes2 = _simulate_forward_times(a, b, q, [1.0, 1.0], v, 2, 3000, random_state=3)
+    assert tbes2.shape == (3000, 2)
+    assert (tbes2[:, 0] >= 0).all()
+
+
+def test_predict_conditional():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    df = model.predict_conditional(2, random_series=300, random_state=5)
+
+    n = len(random_values)
+    assert list(df["Intervention"]) == [n + 1, n + 2]
+    assert "Quantile_2.5" in df.columns and "Quantile_97.5" in df.columns
+    # the simulated mean/median lie inside the prediction interval
+    assert (df["Quantile_2.5"] <= df["Mean"]).all()
+    assert (df["Mean"] <= df["Quantile_97.5"]).all()
+    assert (df["Quantile_2.5"] <= df["Median"]).all()
+    assert (df["Median"] <= df["Quantile_97.5"]).all()
+    # cumulative intervention times grow monotonically and start after the
+    # last observed one
+    assert (df["Quantile_2.5"] >= sum(random_values)).all()
+    assert df["Mean"].iloc[1] > df["Mean"].iloc[0]
+
+    # reproducible under the same random_state
+    df2 = model.predict_conditional(2, random_series=300, random_state=5)
+    assert (df2.values == df.values).all()
+
+
+def test_predict_conditional_custom_quantiles():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    df = model.predict_conditional(
+        2, random_series=300, quantiles=(0.05, 0.95), random_state=5
+    )
+
+    assert "Quantile_5" in df.columns and "Quantile_95" in df.columns
 
 
 def test_predict_invalid_quantiles_raise_before_computing():

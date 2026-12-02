@@ -116,6 +116,20 @@ Predictions are reproducible: the bootstrap sampling is seeded by
 lead to the same forecasts. Pass `random_state=None` to let the sampling vary
 from call to call. The same control is available in `plot`.
 
+`predict_conditional` is an alternative, state-based forecasting scheme
+(Yañez et al., 2002; Ferreira et al., 2015): instead of re-simulating the
+whole history and averaging the bootstrap paths that best tracked the
+observed series (`best_prediction`), it conditions the simulation on the
+virtual age left by the last observed intervention and samples only the
+future interarrival times (inverse transform, Eq. 12 of the paper). The
+returned DataFrame brings the prediction interval, the simulated mean and
+median, and the theoretical conditional mean `CondMean` (Eq. 5):
+
+```python
+# forecast of the next 4 interventions, conditioned on the observed state
+forecast = model.predict_conditional(4)
+```
+
 The per-formalism estimates are stored in `model.mle_objs_` (with information
 criteria), so you can compare formalisms yourself.
 

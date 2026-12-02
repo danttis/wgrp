@@ -109,6 +109,64 @@ def accumulate_values(sequence):
     return accumulated_values
 
 
+def _simulate_forward_times(
+    a,
+    b,
+    q,
+    propagations,
+    previous_virtual_age,
+    n_forecasts,
+    n_samples,
+    random_state=0,
+):
+    """
+    Forward simulation of the next `n_forecasts` interventions, conditioned on
+    the current (virtual) age of the system.
+
+    Each sample starts from `previous_virtual_age` -- the virtual age left by
+    the last observed intervention -- and draws the next interarrival times
+    via the WGRP inverse transform (Eq. 12 of Ferreira et al., 2015), updating
+    the virtual age with the given propagations. This is the standard GRP
+    forecasting scheme (Yanez et al., 2002; Ferreira et al., 2015), as opposed
+    to re-simulating the whole history and cherry-picking the closest paths.
+
+    Parameters:
+        a, b, q (float): Fitted WGRP parameters.
+        propagations (list of float): Mixed Kijima coefficient of each of the
+            `n_forecasts` future interventions.
+        previous_virtual_age (float): Virtual age of the system right after
+            the last observed intervention.
+        n_forecasts (int): Number of future interventions to simulate.
+        n_samples (int): Number of simulated paths.
+        random_state (int or None): Seed of the random generator (the user
+            controls reproducibility; `None` lets the sampling vary).
+
+    Returns:
+        numpy.ndarray: Matrix of shape (n_samples, n_forecasts) with the
+        simulated times between interventions.
+
+    Examples:
+        >>> tbes = _simulate_forward_times(10, 2, 0.5, [1, 1], 5, 2, 3, random_state=1)
+        >>> tbes.shape
+        (3, 2)
+    """
+    if random_state is not None:
+        np.random.seed(random_state)
+
+    tbes = np.zeros((n_samples, n_forecasts))
+    for i in range(n_samples):
+        tbes[i] = qwgrp(
+            n=n_forecasts,
+            a=a,
+            b=b,
+            q=q,
+            propagations=propagations,
+            reliabilities=None,
+            previous_virtual_age=previous_virtual_age,
+        )['times']
+    return tbes
+
+
 def _validate_quantiles(quantiles):
     """
     Validate a pair of prediction quantiles.
