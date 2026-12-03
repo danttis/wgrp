@@ -87,6 +87,11 @@ Yañez, Joglar & Modarres (2002), *Reliability Engineering & System Safety*,
 age]; Barlow et al. (1972), *Statistical Inference under Order
 Restrictions*, Wiley [isotonic regression via pool-adjacent-violators].
 
+A complete walkthrough of both schemes -- theory, construction, calibration
+and references -- is available in the
+[Conditional Forecasting and `best_prediction`](conditional_forecasting.md)
+page.
+
 ---
 
 ### Additional Notes
