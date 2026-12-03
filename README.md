@@ -36,7 +36,7 @@ The `wgrp` package is a data science tool for analyzing generalized renewal proc
 ## Features
 
 - **Batch estimation** (`wgrp_model`): fits the parameters `a`, `b`, and `q` of the WGRP model for **five maintenance formalisms in a single call**, and automatically selects the best one by information criteria at prediction time.
-- **Prediction and plotting**: `n`-step-ahead forecasts built from bootstrap simulations, plus a comparison plot of the observed series and predicted quantiles. The point forecast (`best_prediction`) is a conditional expected trajectory: the theoretical conditional mean (Eq. 5) chained on the fitted virtual ages, calibrated against the observed cumulative times via isotonic regression and, for the future interventions, conditioned on the state left by the last observed intervention.
+- **Prediction and plotting**: `n`-step-ahead forecasts built from bootstrap simulations, plus a comparison plot of the observed series and predicted quantiles. The point forecast (`best_prediction`) is a conditional expected trajectory: the theoretical conditional mean (Eq. 5 of [1]) chained on the fitted virtual ages, calibrated against the observed cumulative times via isotonic regression [4] and, for the future interventions, conditioned on the state left by the last observed intervention [3].
 - **Online (streaming) estimation** (`wgrp_online_model`): exact O(1) state updates per event, never refitting from scratch — see [below](#online-streaming-version).
 - **Choice of optimizer**: particle swarm (`optimizer="ps"`, default) or dual simulated annealing (`optimizer="sa"`) for the global fit.
 - **Standard data-science API**: `fit`/`predict`/`plot` methods, similar to those available in machine learning packages.
@@ -215,3 +215,5 @@ This project is licensed under the [Apache License 2.0](LICENSE).
 
 1. Ferreira RJ, Firmino PRA, Cristino CT (2015). *A Mixed Kijima Model Using the Weibull-Based Generalized Renewal Processes*. PLoS ONE, 10(7), e0133772. https://doi.org/10.1371/journal.pone.0133772
 2. de Oliveira CCF, Firmino PRA, Cristino CT (2019). *A tool for evaluating repairable systems based on Generalized Renewal Processes*. Reliability Engineering & System Safety, 183, 281–297. https://doi.org/10.1016/j.ress.2018.11.025
+3. Yañez M, Joglar F, Modarres M (2002). *Generalized renewal process for analysis of repairable systems with limited failure experience*. Reliability Engineering & System Safety, 77(2), 167–180. https://doi.org/10.1016/S0951-8320(02)00044-3
+4. Barlow RE, Bartholomew DJ, Bremner JM, Brunk HD (1972). *Statistical Inference under Order Restrictions*. Wiley, New York.

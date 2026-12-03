@@ -145,6 +145,15 @@ def _simulate_forward_times(
         numpy.ndarray: Matrix of shape (n_samples, n_forecasts) with the
         simulated times between interventions.
 
+    References:
+        - Yanez M, Joglar F, Modarres M (2002):
+        Generalized renewal process for analysis of repairable systems with limited
+        failure experience. Reliability Engineering & System Safety, 77(2), 167-180.
+        https://doi.org/10.1016/S0951-8320(02)00044-3
+        - Ferreira RJ, Firmino PRA, Cristino CT (2015):
+        A Mixed Kijima Model Using the Weibull-Based Generalized Renewal Processes.
+        PLoS ONE, 10(7), e0133772. https://doi.org/10.1371/journal.pone.0133772
+
     Examples:
         >>> tbes = _simulate_forward_times(10, 2, 0.5, [1, 1], 5, 2, 3, random_state=1)
         >>> tbes.shape
@@ -219,6 +228,12 @@ def _isotonic_regression_fit(x, y):
 
     Returns:
         numpy.ndarray: Fitted values, same length as `y`.
+
+    References:
+        - Barlow RE, Bartholomew DJ, Bremner JM, Brunk HD (1972):
+        Statistical Inference under Order Restrictions. Wiley, New York.
+        - Robertson T, Wright FT, Dykstra RL (1988):
+        Order-Restricted Statistical Inference. Wiley, New York.
 
     Examples:
         >>> _isotonic_regression_fit([1, 2, 3], [1.0, 2.0, 3.0]).tolist()

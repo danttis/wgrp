@@ -486,6 +486,20 @@ class wgrp_model:
                 anchored at the last observed cumulative time (plus the
                 calibrated terminal drift). See also `predict_conditional`.
 
+            References:
+                - Ferreira RJ, Firmino PRA, Cristino CT (2015):
+                A Mixed Kijima Model Using the Weibull-Based Generalized Renewal Processes.
+                PLoS ONE, 10(7), e0133772. https://doi.org/10.1371/journal.pone.0133772
+                (theoretical conditional mean, Eq. 5; inverse transform sampling, Eq. 12)
+                - Yanez M, Joglar F, Modarres M (2002):
+                Generalized renewal process for analysis of repairable systems with limited
+                failure experience. Reliability Engineering & System Safety, 77(2), 167-180.
+                https://doi.org/10.1016/S0951-8320(02)00044-3
+                (state-based GRP forecasting conditioned on the virtual age)
+                - Barlow RE, Bartholomew DJ, Bremner JM, Brunk HD (1972):
+                Statistical Inference under Order Restrictions. Wiley, New York.
+                (isotonic regression via pool-adjacent-violators, used in the calibration)
+
             Examples:
                 >>> TBEs = [0.2, 1, 5, 7, 89, 21, 12]
                 >>> model = wgrp_model()
@@ -523,6 +537,15 @@ class wgrp_model:
         (Eq. 12 of Ferreira et al., 2015). This is the standard GRP
         forecasting scheme of the literature (Yanez et al., 2002; Ferreira
         et al., 2015).
+
+        References:
+            - Yanez M, Joglar F, Modarres M (2002):
+            Generalized renewal process for analysis of repairable systems with limited
+            failure experience. Reliability Engineering & System Safety, 77(2), 167-180.
+            https://doi.org/10.1016/S0951-8320(02)00044-3
+            - Ferreira RJ, Firmino PRA, Cristino CT (2015):
+            A Mixed Kijima Model Using the Weibull-Based Generalized Renewal Processes.
+            PLoS ONE, 10(7), e0133772. https://doi.org/10.1371/journal.pone.0133772
 
         Attributes:
             self.conditional_predictions: Stores the full result of the
