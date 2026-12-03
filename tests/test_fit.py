@@ -1,4 +1,3 @@
-import pytest
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,6 +9,7 @@ from wgrp.model import wgrp_model
 from wgrp import mle_wgrp
 from wgrp.mle_wgrp import MleWgrp
 from wgrp.r_functions import runif
+from wgrp.wgrp_functions import ic_wgrp
 
 random_values = [10, 12, 15, 4, 56, 12, 22, 13]
 
