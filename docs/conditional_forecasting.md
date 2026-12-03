@@ -182,7 +182,7 @@ propagation fixed at the observed average (as in `predict_conditional`),
 anchored at the last observed cumulative time and corrected by the drift:
 
 $$
-\text{best\_prediction}_{n+k} \;=\; T_n + \delta + \sum_{j=1}^{k} E\!\left(X_{n+j} \mid a, b, v_{n+j-1}\right).
+\text{best prediction}_{n+k} \;=\; T_n + \delta + \sum_{j=1}^{k} E\!\left(X_{n+j} \mid a, b, v_{n+j-1}\right)
 $$
 
 The complete trajectory returned in the table is the concatenation of the
