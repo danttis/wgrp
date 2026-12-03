@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from wgrp.base_functions import Get, Parameters
-from wgrp.compute import _validate_quantiles
+from wgrp.compute import _validate_quantiles, _simulate_forward_times, _isotonic_regression_fit
 from wgrp.model import wgrp_model
 from wgrp import mle_wgrp
 from wgrp.mle_wgrp import MleWgrp
@@ -115,6 +115,143 @@ def test_predict_varies_with_different_random_state():
     df_b = model.predictions["dataframe"]
 
     assert (df_a["Quantile_97.5"].values != df_b["Quantile_97.5"].values).any()
+
+
+def test_simulate_forward_times_conditions_on_virtual_age():
+    # the median of the first interarrival time must match the WGRP inverse
+    # transform (Eq. 12 of Ferreira et al., 2015) with u = 0.5:
+    # x = a * ((v/a)^b - ln u)^(1/b) - v
+    a, b, q, v = 10.0, 2.0, 0.5, 5.0
+    tbes = _simulate_forward_times(a, b, q, [1.0], v, 1, 3000, random_state=3)
+
+    theoretical_median = a * ((v / a) ** b - np.log(0.5)) ** (1 / b) - v
+    assert np.isclose(np.median(tbes[:, 0]), theoretical_median, rtol=0.05)
+
+    # the second step must start from the virtual age left by the first one
+    tbes2 = _simulate_forward_times(a, b, q, [1.0, 1.0], v, 2, 3000, random_state=3)
+    assert tbes2.shape == (3000, 2)
+    assert (tbes2[:, 0] >= 0).all()
+
+
+def test_predict_conditional():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    df = model.predict_conditional(2, random_series=300, random_state=5)
+
+    n = len(random_values)
+    assert list(df["Intervention"]) == [n + 1, n + 2]
+    assert "Quantile_2.5" in df.columns and "Quantile_97.5" in df.columns
+    # the simulated mean/median lie inside the prediction interval
+    assert (df["Quantile_2.5"] <= df["Mean"]).all()
+    assert (df["Mean"] <= df["Quantile_97.5"]).all()
+    assert (df["Quantile_2.5"] <= df["Median"]).all()
+    assert (df["Median"] <= df["Quantile_97.5"]).all()
+    # cumulative intervention times grow monotonically and start after the
+    # last observed one
+    assert (df["Quantile_2.5"] >= sum(random_values)).all()
+    assert df["Mean"].iloc[1] > df["Mean"].iloc[0]
+
+    # reproducible under the same random_state
+    df2 = model.predict_conditional(2, random_series=300, random_state=5)
+    assert (df2.values == df.values).all()
+
+
+def test_predict_conditional_custom_quantiles():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    df = model.predict_conditional(
+        2, random_series=300, quantiles=(0.05, 0.95), random_state=5
+    )
+
+    assert "Quantile_5" in df.columns and "Quantile_95" in df.columns
+
+
+def test_isotonic_regression_fit_pools_violations():
+    # already monotone: the fit is the identity
+    fitted = _isotonic_regression_fit([1, 2, 3], [1.0, 2.0, 3.0])
+    assert np.allclose(fitted, [1.0, 2.0, 3.0])
+
+    # a decreasing pair is pooled into its least-squares monotone mean
+    fitted = _isotonic_regression_fit([1, 2, 3], [3.0, 1.0, 2.0])
+    assert np.allclose(fitted, [2.0, 2.0, 2.0])
+
+    # unsorted regressor: fitted values must come back in the input order
+    # and be non-decreasing in x (x=1 -> 0, x=2 -> 1, x=3 -> 2)
+    fitted = _isotonic_regression_fit([3, 1, 2], [2.0, 0.0, 1.0])
+    assert np.allclose(fitted, [2.0, 0.0, 1.0])
+
+
+def test_predict_best_prediction_is_conditional_trajectory():
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    n = len(random_values)
+    model.predict(3, random_series=200, random_state=1)
+
+    df = model.predictions["dataframe"]
+    bp = df["best_prediction"].values
+
+    # full trajectory over the n observed + m forecast interventions
+    assert len(bp) == n + 3
+    # cumulative intervention times are strictly increasing
+    assert (np.diff(bp) > 0).all()
+    # it lives on the absolute observed scale: the in-sample part must be
+    # comparable to the observed cumulative times (no artificial offset)
+    observed = np.cumsum(random_values)
+    assert np.allclose(bp[:n], observed, rtol=0.5)
+    # and the future part continues from the last observed cumulative time
+    assert bp[n - 1] >= observed[-1] - 1e-6
+    assert (bp[n:] > observed[-1]).all()
+
+    # the future part must equal the conditional forecast (CondMean of
+    # predict_conditional) plus the isotonic drift correction
+    drift = model.predictions["best_prediction_drift"]
+    cond = model.predict_conditional(3, random_series=200, random_state=1)
+    assert np.allclose(bp[n:], cond["CondMean"].values + drift, atol=0.05)
+
+
+def test_predict_future_rows_are_coherent():
+    """Every future row of the forecast table comes from one conditional
+    distribution: the interval, the Mean, the median and the point forecast
+    must be mutually coherent and physically possible."""
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    n = len(random_values)
+    observed_total = sum(random_values)
+    model.predict(3, random_series=500, random_state=2)
+
+    df = model.predictions["dataframe"]
+    bp = df["best_prediction"].values[n:]
+    lower = df["Quantile_2.5"].values[n:]
+    mean = df["Mean"].values[n:]
+    median = df["newQuantile"].values[n:]
+    upper = df["Quantile_97.5"].values[n:]
+
+    # physically possible: a future intervention cannot be scheduled
+    # before the current system time
+    assert (lower >= observed_total - 1e-6).all()
+
+    # mutually coherent: ordered and all from the same distribution
+    assert (lower <= median).all()
+    assert (median <= upper).all()
+    assert (lower <= mean).all()
+    assert (mean <= upper).all()
+    assert (lower <= bp).all()
+    assert (bp <= upper).all()
+
+    # the conditional band must match predict_conditional's own band,
+    # shifted by the isotonic drift (the table shows the calibrated
+    # predictive distribution) and truncated at the current system time
+    # (a future intervention cannot be scheduled in the past)
+    drift = model.predictions["best_prediction_drift"]
+    cond = model.predict_conditional(3, random_series=500, random_state=2)
+    expected_lower = np.maximum(
+        cond["Quantile_2.5"].values + drift, observed_total
+    )
+    assert np.allclose(lower, expected_lower, atol=0.05)
+    assert np.allclose(upper, cond["Quantile_97.5"].values + drift, atol=0.05)
+
+    # the median path replaces the legacy in-sample quantile search
+    assert model.predictions["best_quantile"] == 0.5
 
 
 def test_predict_invalid_quantiles_raise_before_computing():

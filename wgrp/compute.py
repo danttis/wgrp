@@ -109,6 +109,73 @@ def accumulate_values(sequence):
     return accumulated_values
 
 
+def _simulate_forward_times(
+    a,
+    b,
+    q,
+    propagations,
+    previous_virtual_age,
+    n_forecasts,
+    n_samples,
+    random_state=0,
+):
+    """
+    Forward simulation of the next `n_forecasts` interventions, conditioned on
+    the current (virtual) age of the system.
+
+    Each sample starts from `previous_virtual_age` -- the virtual age left by
+    the last observed intervention -- and draws the next interarrival times
+    via the WGRP inverse transform (Eq. 12 of Ferreira et al., 2015), updating
+    the virtual age with the given propagations. This is the standard GRP
+    forecasting scheme (Yanez et al., 2002; Ferreira et al., 2015), as opposed
+    to re-simulating the whole history and cherry-picking the closest paths.
+
+    Parameters:
+        a, b, q (float): Fitted WGRP parameters.
+        propagations (list of float): Mixed Kijima coefficient of each of the
+            `n_forecasts` future interventions.
+        previous_virtual_age (float): Virtual age of the system right after
+            the last observed intervention.
+        n_forecasts (int): Number of future interventions to simulate.
+        n_samples (int): Number of simulated paths.
+        random_state (int or None): Seed of the random generator (the user
+            controls reproducibility; `None` lets the sampling vary).
+
+    Returns:
+        numpy.ndarray: Matrix of shape (n_samples, n_forecasts) with the
+        simulated times between interventions.
+
+    References:
+        - Yanez M, Joglar F, Modarres M (2002):
+        Generalized renewal process for analysis of repairable systems with limited
+        failure experience. Reliability Engineering & System Safety, 77(2), 167-180.
+        https://doi.org/10.1016/S0951-8320(02)00044-3
+        - Ferreira RJ, Firmino PRA, Cristino CT (2015):
+        A Mixed Kijima Model Using the Weibull-Based Generalized Renewal Processes.
+        PLoS ONE, 10(7), e0133772. https://doi.org/10.1371/journal.pone.0133772
+
+    Examples:
+        >>> tbes = _simulate_forward_times(10, 2, 0.5, [1, 1], 5, 2, 3, random_state=1)
+        >>> tbes.shape
+        (3, 2)
+    """
+    if random_state is not None:
+        np.random.seed(random_state)
+
+    tbes = np.zeros((n_samples, n_forecasts))
+    for i in range(n_samples):
+        tbes[i] = qwgrp(
+            n=n_forecasts,
+            a=a,
+            b=b,
+            q=q,
+            propagations=propagations,
+            reliabilities=None,
+            previous_virtual_age=previous_virtual_age,
+        )['times']
+    return tbes
+
+
 def _validate_quantiles(quantiles):
     """
     Validate a pair of prediction quantiles.
@@ -148,6 +215,55 @@ def _validate_quantiles(quantiles):
     return lower, upper
 
 
+def _isotonic_regression_fit(x, y):
+    """
+    Least-squares isotonic regression of `y` on `x` (Pool-Adjacent-Violators).
+
+    Returns the fitted values at the observed `x` positions: the best
+    non-decreasing-in-`x` approximation of `y` in the least-squares sense.
+
+    Parameters:
+        x (array-like): Regressor values.
+        y (array-like): Response values, one per `x`.
+
+    Returns:
+        numpy.ndarray: Fitted values, same length as `y`.
+
+    References:
+        - Barlow RE, Bartholomew DJ, Bremner JM, Brunk HD (1972):
+        Statistical Inference under Order Restrictions. Wiley, New York.
+        - Robertson T, Wright FT, Dykstra RL (1988):
+        Order-Restricted Statistical Inference. Wiley, New York.
+
+    Examples:
+        >>> _isotonic_regression_fit([1, 2, 3], [1.0, 2.0, 3.0]).tolist()
+        [1.0, 2.0, 3.0]
+        >>> _isotonic_regression_fit([1, 2, 3], [3.0, 1.0, 2.0]).tolist()
+        [2.0, 2.0, 2.0]
+    """
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    order = np.argsort(x)
+    ys = y[order]
+
+    sums = []
+    counts = []
+    for yi in ys:
+        sums.append(yi)
+        counts.append(1)
+        # pool the last block with its predecessor while the means decrease
+        while len(sums) > 1 and sums[-2] / counts[-2] > sums[-1] / counts[-1]:
+            sums[-1] += sums.pop(-2)
+            counts[-1] += counts.pop(-2)
+
+    fitted_sorted = np.repeat(
+        np.array(sums) / np.array(counts), counts
+    )
+    fitted = np.empty_like(fitted_sorted)
+    fitted[order] = fitted_sorted
+    return fitted
+
+
 def _cumulative_forecast_times(
     x=None,
     bootstrap_sample=None,
@@ -156,6 +272,8 @@ def _cumulative_forecast_times(
     probability_of_failure=0,
     top_n_series=3,
     quantiles=(0.025, 0.975),
+    conditional_trajectory=None,
+    conditional_forecast=None,
 ):
     lower_quantile, upper_quantile = _validate_quantiles(quantiles)
     quantiles = [upper_quantile, lower_quantile]
@@ -341,53 +459,82 @@ def _cumulative_forecast_times(
         mean_cum_bs = np.mean(cum_bs, axis=0)
         squ = np.percentile(cum_bs, quantiles[0] * 100, axis=0)
         sql = np.percentile(cum_bs, quantiles[1] * 100, axis=0)
-        # aqui mechi 13/07
-        
-        best_quantile = None
-        min_mse = float('inf')
 
-        # Iterar sobre cada quantil e calcular o MSE
-        
         real_serie = accumulate_values(x)
-        for quantile in quantiles:
-            tmp = list(np.percentile(cum_bs, quantile * 100, axis=0))
-            mse = _root_mean_squared_error(real_serie, tmp[:len(x)])
-            
-            if mse < min_mse:
-                min_mse = mse
-                best_quantile = quantile
-        
-        nql  = np.percentile(cum_bs, best_quantile * 100, axis=0)
-        
-        
-        # Initialize lists to store the best series and their respective MSEs
-        best_series = []
-        mse_series = []
 
-        # For each series generated from the bootstrap sample
-        for i in range(bootstrap_sample.shape[0]):
-            rando_serie = accumulate_values(bootstrap_sample[i, :])
-            
-            # Calculate the MSE by comparing the generated series with the real series
-            mse = _root_mean_squared_error(real_serie, rando_serie[:len(real_serie)])
-            
-            # Add the series and MSE to the best series list if there's still space
-            if len(mse_series) < top_n_series:
-                mse_series.append(mse)
-                best_series.append(rando_serie)
-            else:
-                # Check if the new MSE is smaller than the largest MSE in the list (worst of the best series)
-                max_mse_index = mse_series.index(max(mse_series))
-                if mse < mse_series[max_mse_index]:
-                    # Replace the series with the largest MSE with the new series
-                    mse_series[max_mse_index] = mse
-                    best_series[max_mse_index] = rando_serie
+        if conditional_forecast is not None:
+            # Coherent fan chart: over the observed history the table keeps
+            # the unconditioned bootstrap envelope, but every future row
+            # (quantile bounds, Mean and the median path) comes from the
+            # conditional predictive distribution -- the same forward
+            # simulation that anchors the point forecast. The legacy
+            # quantile search over in-sample RMSE is dropped in favor of
+            # the median path.
+            n = len(x)
+            m = len(conditional_forecast['mean'])
+            sql[n:] = conditional_forecast['lower']
+            squ[n:] = conditional_forecast['upper']
+            mean_cum_bs[n:] = conditional_forecast['mean']
+            nql = np.median(cum_bs, axis=0)
+            nql[n:] = conditional_forecast['median']
+            best_quantile = 0.5
+        else:
+            best_quantile = None
+            min_mse = float('inf')
 
-        # Calculate the minimum length among all the best series to avoid index out of range issues
-        min_length = min([len(serie) for serie in best_series])
+            # Iterar sobre cada quantil e calcular o MSE
 
-        # Calculate the point-by-point average among the best series
-        list_best_prediction = [sum(best_series[j][i] for j in range(top_n_series)) / top_n_series for i in range(min_length)]
+            for quantile in quantiles:
+                tmp = list(np.percentile(cum_bs, quantile * 100, axis=0))
+                mse = _root_mean_squared_error(real_serie, tmp[:len(x)])
+
+                if mse < min_mse:
+                    min_mse = mse
+                    best_quantile = quantile
+
+            nql  = np.percentile(cum_bs, best_quantile * 100, axis=0)
+        
+        
+        # best_prediction: conditional expected trajectory (new technique)
+        # or, as a legacy fallback, the average of the `top_n_series`
+        # bootstrap paths that best tracked the observed series.
+        if conditional_trajectory is not None:
+            # Conditional expected trajectory, on the absolute observed
+            # time scale: calibrated model fit over the in-sample part and
+            # state-based (virtual-age-conditioned) forecast for the future
+            # interventions. See `wgrp.model._pred` for the construction.
+            list_best_prediction = list(conditional_trajectory)
+            best_prediction_absolute = True
+        else:
+            # Initialize lists to store the best series and their respective MSEs
+            best_series = []
+            mse_series = []
+
+            # For each series generated from the bootstrap sample
+            for i in range(bootstrap_sample.shape[0]):
+                rando_serie = accumulate_values(bootstrap_sample[i, :])
+
+                # Calculate the MSE by comparing the generated series with the real series
+                mse = _root_mean_squared_error(real_serie, rando_serie[:len(real_serie)])
+
+                # Add the series and MSE to the best series list if there's still space
+                if len(mse_series) < top_n_series:
+                    mse_series.append(mse)
+                    best_series.append(rando_serie)
+                else:
+                    # Check if the new MSE is smaller than the largest MSE in the list (worst of the best series)
+                    max_mse_index = mse_series.index(max(mse_series))
+                    if mse < mse_series[max_mse_index]:
+                        # Replace the series with the largest MSE with the new series
+                        mse_series[max_mse_index] = mse
+                        best_series[max_mse_index] = rando_serie
+
+            # Calculate the minimum length among all the best series to avoid index out of range issues
+            min_length = min([len(serie) for serie in best_series])
+
+            # Calculate the point-by-point average among the best series
+            list_best_prediction = [sum(best_series[j][i] for j in range(top_n_series)) / top_n_series for i in range(min_length)]
+            best_prediction_absolute = False
 
         
 
@@ -411,6 +558,7 @@ def _cumulative_forecast_times(
         'newQuantile': nql.tolist() if nql is not None else None,
         'inicialTime': real_serie[0],
         'best_prediction' : list_best_prediction,
+        'best_prediction_absolute' : best_prediction_absolute,
         'best_quantile' : best_quantile
     }
 
@@ -480,9 +628,20 @@ def _compute_forecasting_table(
     upper_name = f"Quantile_{quantiles['upper'] * 100:g}"
 
     intervention = list(range(1, n + m + 1))
+
+    # The legacy simulated columns are in the bootstrap scale and take the
+    # `initial_time` offset. When the future rows come from the conditional
+    # predictive distribution (same scale as `best_prediction`), they are
+    # already absolute and must not be shifted: the offset applies only to
+    # the in-sample rows.
+    if forecasting.get('best_prediction_absolute'):
+        offsets = [initial_time] * n + [0.0] * m
+    else:
+        offsets = [initial_time] * (n + m)
+
     lower = [
-        round(value + initial_time, 2)
-        for value in forecasting['sampleLowerBound']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['sampleLowerBound'], offsets)
     ]
 
     sample_central_bound = forecasting.get('sampleCentralBound', [])
@@ -492,18 +651,24 @@ def _compute_forecasting_table(
     pib = [round(value + initial_time, 2) for value in sample_central_bound]
 
     mean = [
-        round(value + initial_time, 2)
-        for value in forecasting['meanBootstraps']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['meanBootstraps'], offsets)
     ]
     upper = [
-        round(value + initial_time, 2)
-        for value in forecasting['sampleUpperBound']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['sampleUpperBound'], offsets)
     ]
     new = [
-        round(value + initial_time, 2) for value in forecasting['newQuantile']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['newQuantile'], offsets)
     ]
+    # The conditional expected trajectory already lives on the absolute
+    # observed time scale; the legacy best-series prediction does not (it is
+    # in the simulated scale and takes the `initial_time` offset like the
+    # other columns).
+    bp_offset = 0 if forecasting.get('best_prediction_absolute') else initial_time
     list_best_prediction = [
-        round(value + initial_time, 2) for value in forecasting['best_prediction']
+        round(value + bp_offset, 2) for value in forecasting['best_prediction']
     ]
 
     ret = pd.DataFrame(
