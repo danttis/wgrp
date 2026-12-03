@@ -151,6 +151,42 @@ def _pred(
         (calibrated_fit, future_cumulative + drift)
     )
 
+    # Conditional predictive distribution of the future interventions: the
+    # same forward simulation that anchors the point forecast also drives
+    # the prediction interval, the Mean column and the Median path
+    # (newQuantile) of the forecast table, so that every future row of the
+    # table comes from one single coherent distribution. (The legacy
+    # bootstrap is unconditioned: its quantiles for the future
+    # interventions can even fall before the current system time.)
+    lower_q, upper_q = _validate_quantiles(quantiles)
+    future_tbes = _simulate_forward_times(
+        a_opt,
+        b_opt,
+        q_opt,
+        future_propagations,
+        optimum['virtualAges'][-1],
+        m,
+        random_series,
+        random_state=None,  # already seeded above when random_state is set
+    )
+    future_cum_sim = observed_cumulative[-1] + np.cumsum(future_tbes, axis=1)
+    # The isotonic drift is a location correction of the predictive
+    # distribution: it shifts the whole future fan (bounds, mean and
+    # median), not only the point forecast, so that `best_prediction`
+    # always sits inside its own prediction interval.
+    conditional_forecast = {
+        'lower': np.percentile(future_cum_sim, lower_q * 100, axis=0) + drift,
+        'mean': future_cum_sim.mean(axis=0) + drift,
+        'median': np.median(future_cum_sim, axis=0) + drift,
+        'upper': np.percentile(future_cum_sim, upper_q * 100, axis=0) + drift,
+    }
+
+    # The support of the next intervention time starts at the current
+    # system time: the calibrated lower bound cannot fall into the past.
+    conditional_forecast['lower'] = np.maximum(
+        conditional_forecast['lower'], observed_cumulative[-1]
+    )
+
     # For the out-of-sample events the intervention type is unknown, so the
     # mixed Kijima propagation is kept at the average of the coefficients
     # fitted on the observed events: for Kijima I and II this is exactly
@@ -187,6 +223,7 @@ def _pred(
         top_n_series=top_n_series,
         quantiles=quantiles,
         conditional_trajectory=conditional_trajectory,
+        conditional_forecast=conditional_forecast,
     )
 
     forecasting_final = _compute_forecasting_table(forecasting, initial_time=10)
@@ -544,10 +581,10 @@ class wgrp_model:
 
         Description:
             This function generates a plot that displays:
-            - Randomly generated series based on bootstrapped samples.
+            - Randomly generated series based on bootstrapped samples: unconditioned paths over the observed history, and paths conditioned on the state left by the last observed intervention for the future events.
             - The observed real series.
-            - Predicted quantiles (upper and lower) and the mean of the WGRP predictions.
-            - The 'best quantile' and the 'best prediction'.
+            - The prediction interval (quantile bounds) and the mean of the WGRP predictions -- over the future events they come from the conditional predictive distribution.
+            - The median path and the 'best prediction'.
             - The end of the training data marked with a vertical dashed green line.
 
         The plot visually compares the actual data with the predictions and quantiles, giving insights into how well
@@ -582,9 +619,41 @@ class wgrp_model:
         # Create a figure and axis for plotting
         fig, ax = plt.subplots()
 
-        # Plot each random series in gray with a thin line
+        n = len(self.TBEs_)
+        m = random_series.shape[1] - n  # number of forecast interventions
+
+        # In-sample gray paths: unconditioned bootstrap envelope over the
+        # observed history
         for i in range(random_series.shape[0]):
-            ax.plot(accumulate_values(random_series[i, :]), label=None, color='gray', linewidth=0.5)
+            ax.plot(accumulate_values(random_series[i, :n]), label=None, color='gray', linewidth=0.5)
+
+        # Future gray paths: forward simulation conditioned on the state
+        # left by the last observed intervention -- the same distribution
+        # that drives the prediction interval and the point forecast
+        if m > 0 and self.optimum_ is not None:
+            opt = self.optimum_
+            if opt['propagations'] is None:
+                opt['propagations'] = np.ones(n)
+            future_props = np.repeat(np.mean(opt['propagations']), m)
+            anchor = np.sum(self.TBEs_)
+            forward_tbes = _simulate_forward_times(
+                opt['a'],
+                opt['b'],
+                opt['q'],
+                future_props,
+                opt['virtualAges'][-1],
+                m,
+                n_random_series,
+                random_state=None,  # already seeded above
+            )
+            for i in range(n_random_series):
+                ax.plot(
+                    range(n, n + m),
+                    anchor + np.cumsum(forward_tbes[i]),
+                    label=None,
+                    color='gray',
+                    linewidth=0.5,
+                )
 
         # Plot the predicted upper quantile
         ax.plot(self.predictions['dataframe'][quantile_names['upper']], label='Theoretical Quantiles', color='black')

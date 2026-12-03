@@ -258,6 +258,7 @@ def _cumulative_forecast_times(
     top_n_series=3,
     quantiles=(0.025, 0.975),
     conditional_trajectory=None,
+    conditional_forecast=None,
 ):
     lower_quantile, upper_quantile = _validate_quantiles(quantiles)
     quantiles = [upper_quantile, lower_quantile]
@@ -443,23 +444,40 @@ def _cumulative_forecast_times(
         mean_cum_bs = np.mean(cum_bs, axis=0)
         squ = np.percentile(cum_bs, quantiles[0] * 100, axis=0)
         sql = np.percentile(cum_bs, quantiles[1] * 100, axis=0)
-        # aqui mechi 13/07
-        
-        best_quantile = None
-        min_mse = float('inf')
 
-        # Iterar sobre cada quantil e calcular o MSE
-        
         real_serie = accumulate_values(x)
-        for quantile in quantiles:
-            tmp = list(np.percentile(cum_bs, quantile * 100, axis=0))
-            mse = _root_mean_squared_error(real_serie, tmp[:len(x)])
-            
-            if mse < min_mse:
-                min_mse = mse
-                best_quantile = quantile
-        
-        nql  = np.percentile(cum_bs, best_quantile * 100, axis=0)
+
+        if conditional_forecast is not None:
+            # Coherent fan chart: over the observed history the table keeps
+            # the unconditioned bootstrap envelope, but every future row
+            # (quantile bounds, Mean and the median path) comes from the
+            # conditional predictive distribution -- the same forward
+            # simulation that anchors the point forecast. The legacy
+            # quantile search over in-sample RMSE is dropped in favor of
+            # the median path.
+            n = len(x)
+            m = len(conditional_forecast['mean'])
+            sql[n:] = conditional_forecast['lower']
+            squ[n:] = conditional_forecast['upper']
+            mean_cum_bs[n:] = conditional_forecast['mean']
+            nql = np.median(cum_bs, axis=0)
+            nql[n:] = conditional_forecast['median']
+            best_quantile = 0.5
+        else:
+            best_quantile = None
+            min_mse = float('inf')
+
+            # Iterar sobre cada quantil e calcular o MSE
+
+            for quantile in quantiles:
+                tmp = list(np.percentile(cum_bs, quantile * 100, axis=0))
+                mse = _root_mean_squared_error(real_serie, tmp[:len(x)])
+
+                if mse < min_mse:
+                    min_mse = mse
+                    best_quantile = quantile
+
+            nql  = np.percentile(cum_bs, best_quantile * 100, axis=0)
         
         
         # best_prediction: conditional expected trajectory (new technique)
@@ -595,9 +613,20 @@ def _compute_forecasting_table(
     upper_name = f"Quantile_{quantiles['upper'] * 100:g}"
 
     intervention = list(range(1, n + m + 1))
+
+    # The legacy simulated columns are in the bootstrap scale and take the
+    # `initial_time` offset. When the future rows come from the conditional
+    # predictive distribution (same scale as `best_prediction`), they are
+    # already absolute and must not be shifted: the offset applies only to
+    # the in-sample rows.
+    if forecasting.get('best_prediction_absolute'):
+        offsets = [initial_time] * n + [0.0] * m
+    else:
+        offsets = [initial_time] * (n + m)
+
     lower = [
-        round(value + initial_time, 2)
-        for value in forecasting['sampleLowerBound']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['sampleLowerBound'], offsets)
     ]
 
     sample_central_bound = forecasting.get('sampleCentralBound', [])
@@ -607,15 +636,16 @@ def _compute_forecasting_table(
     pib = [round(value + initial_time, 2) for value in sample_central_bound]
 
     mean = [
-        round(value + initial_time, 2)
-        for value in forecasting['meanBootstraps']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['meanBootstraps'], offsets)
     ]
     upper = [
-        round(value + initial_time, 2)
-        for value in forecasting['sampleUpperBound']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['sampleUpperBound'], offsets)
     ]
     new = [
-        round(value + initial_time, 2) for value in forecasting['newQuantile']
+        round(value + offset, 2)
+        for value, offset in zip(forecasting['newQuantile'], offsets)
     ]
     # The conditional expected trajectory already lives on the absolute
     # observed time scale; the legacy best-series prediction does not (it is

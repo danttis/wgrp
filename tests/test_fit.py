@@ -209,6 +209,51 @@ def test_predict_best_prediction_is_conditional_trajectory():
     assert np.allclose(bp[n:], cond["CondMean"].values + drift, atol=0.05)
 
 
+def test_predict_future_rows_are_coherent():
+    """Every future row of the forecast table comes from one conditional
+    distribution: the interval, the Mean, the median and the point forecast
+    must be mutually coherent and physically possible."""
+    model = wgrp_model()
+    model.fit(random_values, optimizer_options=fast_fit)
+    n = len(random_values)
+    observed_total = sum(random_values)
+    model.predict(3, random_series=500, random_state=2)
+
+    df = model.predictions["dataframe"]
+    bp = df["best_prediction"].values[n:]
+    lower = df["Quantile_2.5"].values[n:]
+    mean = df["Mean"].values[n:]
+    median = df["newQuantile"].values[n:]
+    upper = df["Quantile_97.5"].values[n:]
+
+    # physically possible: a future intervention cannot be scheduled
+    # before the current system time
+    assert (lower >= observed_total - 1e-6).all()
+
+    # mutually coherent: ordered and all from the same distribution
+    assert (lower <= median).all()
+    assert (median <= upper).all()
+    assert (lower <= mean).all()
+    assert (mean <= upper).all()
+    assert (lower <= bp).all()
+    assert (bp <= upper).all()
+
+    # the conditional band must match predict_conditional's own band,
+    # shifted by the isotonic drift (the table shows the calibrated
+    # predictive distribution) and truncated at the current system time
+    # (a future intervention cannot be scheduled in the past)
+    drift = model.predictions["best_prediction_drift"]
+    cond = model.predict_conditional(3, random_series=500, random_state=2)
+    expected_lower = np.maximum(
+        cond["Quantile_2.5"].values + drift, observed_total
+    )
+    assert np.allclose(lower, expected_lower, atol=0.05)
+    assert np.allclose(upper, cond["Quantile_97.5"].values + drift, atol=0.05)
+
+    # the median path replaces the legacy in-sample quantile search
+    assert model.predictions["best_quantile"] == 0.5
+
+
 def test_predict_invalid_quantiles_raise_before_computing():
     model = wgrp_model()
     model.fit(random_values, optimizer_options=fast_fit)
