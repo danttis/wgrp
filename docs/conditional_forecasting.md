@@ -127,7 +127,7 @@ dictionary with the keys `dataframe`, `optimum` (the selected model),
 `parameters` (the ones used in the forward simulation),
 `previousVirtualAge` (the conditioning state) and `quantile_names`.
 
-## `best_prediction`: the calibrated conditional trajectory
+## `best_prediction` (Provisional Result) : the calibrated conditional trajectory
 
 The `predict` method keeps the familiar ML-style API but, since v0.2, its
 point forecast -- the `best_prediction` column of the table in
