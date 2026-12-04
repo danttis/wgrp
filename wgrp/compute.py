@@ -682,11 +682,32 @@ def _compute_forecasting_table(
         }
     )
 
+    # Unconditioned bootstrap envelope over the whole simulated range
+    # (observed history + future interventions): the common/legacy scheme,
+    # on the raw simulated cumulative scale -- the same scale of the gray
+    # bootstrap paths drawn by `wgrp_model.plot`, which does not apply the
+    # `initial_time` offset.
+    cum_bs = forecasting.get('cumBootstraps')
+    if cum_bs is not None:
+        cum_bs = np.asarray(cum_bs)
+        unconditioned = {
+            'lower': np.percentile(
+                cum_bs, quantiles['lower'] * 100, axis=0
+            ).tolist(),
+            'mean': cum_bs.mean(axis=0).tolist(),
+            'upper': np.percentile(
+                cum_bs, quantiles['upper'] * 100, axis=0
+            ).tolist(),
+        }
+    else:
+        unconditioned = None
+
     return {
         'dataframe': ret,
         'n_forecasts_events': forecasting['eventsInTheFutureTense'],
         'best_quantile': forecasting['best_quantile'],
         'quantile_names': {'lower': lower_name, 'upper': upper_name},
+        'unconditioned': unconditioned,
     }
 
 
