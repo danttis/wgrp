@@ -272,13 +272,17 @@ columns are named after the chosen probabilities -- e.g.
 
 ## Plotting
 
-`model.plot()` visualizes the scheme: over the observed history the gray
-paths show the unconditioned bootstrap envelope; over the future
-interventions both the gray paths and the quantile bounds come from the
-conditional predictive distribution, emanating from the state of the system
-at the end of the training data (marked by a vertical dashed green line).
-The plot also displays the observed series (blue), the model mean (red),
-the median path (orange) and `best_prediction` (green).
+`model.plot()` visualizes the common (legacy) bootstrap scheme only -- no
+`best_prediction`, no `best_quantile`/`newQuantile` and no conditional
+predictive distribution. The gray paths are unconditioned bootstrap series
+drawn over their whole simulated range (observed history plus the future
+interventions of the last `predict` call), each one following its own natural
+flow; the black bounds and the red mean are the quantiles and the mean of that
+same bootstrap distribution, on the same scale as the gray paths. The plot
+also displays the observed series (blue) and the end of the training data
+(marked by a vertical dashed green line). The conditional predictive
+distribution itself is reported in the tables returned by `predict` and
+`predict_conditional`.
 
 ## Implementation notes
 

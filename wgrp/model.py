@@ -590,11 +590,25 @@ class wgrp_model:
     
     def plot(self, n_random_series=10, random_state=0):
         """
-        Plots a comparison of real series, bootstrapped series, and predicted quantiles with optional random series.
+        Plots a comparison of the observed series with the common (legacy) bootstrap scheme.
+
+        This function generates a plot that displays:
+        - Bootstrap series drawn in gray over their whole simulated range
+          (observed history plus the future interventions of the last `predict`
+          call): unconditioned paths, each one following its own natural flow.
+        - The observed real series.
+        - The unconditioned prediction interval (quantile bounds of the
+          bootstrap distribution) and its mean.
+        - The end of the training data marked with a vertical dashed green line.
+
+        Only the common bootstrap scheme is shown -- no `best_prediction`, no
+        `best_quantile`/`newQuantile` and no conditional predictive distribution:
+        those are reported in the tables returned by `predict` and
+        `predict_conditional`.
 
         Parameters:
             n_random_series : int, optional
-                The number of random series to be generated from the bootstrap samples. Default is 10.
+                The number of bootstrap series to be drawn in gray. Default is 10.
             random_state : int or None, optional
                 Seed of the random generator that drives the plotted bootstrap
                 series. The default is 0, making the plot reproducible: the
@@ -602,20 +616,14 @@ class wgrp_model:
                 series. Pass `random_state=None` to let them vary from call to
                 call.
 
-        Description:
-            This function generates a plot that displays:
-            - Randomly generated series based on bootstrapped samples: unconditioned paths over the observed history, and paths conditioned on the state left by the last observed intervention for the future events.
-            - The observed real series.
-            - The prediction interval (quantile bounds) and the mean of the WGRP predictions -- over the future events they come from the conditional predictive distribution.
-            - The median path and the 'best prediction'.
-            - The end of the training data marked with a vertical dashed green line.
-
-        The plot visually compares the actual data with the predictions and quantiles, giving insights into how well
-        the model fits the observed series.
-
         Returns:
             None: The function displays a matplotlib plot.
         """
+        if self.parameters is None:
+            raise ValueError(
+                "Call `predict` before `plot`: the plot is built from the "
+                "bootstrap configuration of the last prediction."
+            )
 
         # Reproducibility of the plotted series is the user's decision.
         if random_state is not None:
@@ -630,9 +638,7 @@ class wgrp_model:
         # Accumulate real series values
         real_serie = accumulate_values(self.TBEs_)
 
-        best_quantile = self.predictions['best_quantile']
-
-        # The quantile columns are named after the quantiles chosen in the
+        # The quantile curves are named after the quantiles chosen in the
         # last `predict` call (e.g. 'Quantile_2.5'/'Quantile_97.5' for the
         # default 95% interval, 'Quantile_5'/'Quantile_95' for a 90% one).
         quantile_names = self.predictions.get(
@@ -642,56 +648,25 @@ class wgrp_model:
         # Create a figure and axis for plotting
         fig, ax = plt.subplots()
 
-        n = len(self.TBEs_)
-        m = random_series.shape[1] - n  # number of forecast interventions
-
-        # In-sample gray paths: unconditioned bootstrap envelope over the
-        # observed history
+        # Gray paths: unconditioned bootstrap series over their whole
+        # simulated range, in the raw simulated cumulative scale
         for i in range(random_series.shape[0]):
-            ax.plot(accumulate_values(random_series[i, :n]), label=None, color='gray', linewidth=0.5)
-
-        # Future gray paths: forward simulation conditioned on the state
-        # left by the last observed intervention -- the same distribution
-        # that drives the prediction interval and the point forecast
-        if m > 0 and self.optimum_ is not None:
-            opt = self.optimum_
-            if opt['propagations'] is None:
-                opt['propagations'] = np.ones(n)
-            future_props = np.repeat(np.mean(opt['propagations']), m)
-            anchor = np.sum(self.TBEs_)
-            forward_tbes = _simulate_forward_times(
-                opt['a'],
-                opt['b'],
-                opt['q'],
-                future_props,
-                opt['virtualAges'][-1],
-                m,
-                n_random_series,
-                random_state=None,  # already seeded above
+            ax.plot(
+                accumulate_values(random_series[i]),
+                label=None,
+                color='gray',
+                linewidth=0.5,
             )
-            for i in range(n_random_series):
-                ax.plot(
-                    range(n, n + m),
-                    anchor + np.cumsum(forward_tbes[i]),
-                    label=None,
-                    color='gray',
-                    linewidth=0.5,
-                )
 
-        # Plot the predicted upper quantile
-        ax.plot(self.predictions['dataframe'][quantile_names['upper']], label='Theoretical Quantiles', color='black')
-
-        # Plot the predicted mean of the WGRP model
-        ax.plot(self.predictions['dataframe']['Mean'], label='WGRP Mean', color='red')
-
-        # Plot the predicted lower quantile
-        ax.plot(self.predictions['dataframe'][quantile_names['lower']], label=None, color='black')
-
-        # Plot the 'best quantile' in orange
-        ax.plot(self.predictions['dataframe']['newQuantile'], label=f'Best Quantile {best_quantile}', color='orange')
-
-        # Plot the 'best prediction' in green
-        ax.plot(self.predictions['dataframe']['best_prediction'], label='Best Prediction', color='green')
+        # Unconditioned prediction interval and mean, from the large-sample
+        # bootstrap of the last `predict` call -- the same raw scale as the
+        # gray paths, so the envelope follows their natural flow (no funnel
+        # at the end of the training data).
+        unconditioned = self.predictions.get('unconditioned')
+        if unconditioned is not None:
+            ax.plot(unconditioned['upper'], color='black', label=quantile_names['upper'])
+            ax.plot(unconditioned['mean'], color='red', label='Bootstrap Mean')
+            ax.plot(unconditioned['lower'], color='black', label=quantile_names['lower'])
 
         # Plot the real observed series in blue
         ax.plot(real_serie, label='Observed Series', color='blue')
